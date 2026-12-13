@@ -41,7 +41,7 @@ class Citation(BaseModel):
 
 # ─── Chat (OnboardBot) ────────────────────────────────────────────────────────
 class ChatRequest(BaseModel):
-    question: str
+    question: str = Field(..., min_length=1, max_length=1000)
     # Context is normally derived from the logged-in user; these are optional overrides.
     role: Optional[str] = None
     team: Optional[str] = None
@@ -56,6 +56,7 @@ class ChatResponse(BaseModel):
     gap_id: Optional[str] = None
     question_id: Optional[str] = None
     routed_to: Optional[str] = None  # mentor name, when escalated
+    declined: Optional[str] = None  # off_topic | injection, when the bot turned it away
     trace: List[str] = Field(default_factory=list)
 
 
@@ -120,10 +121,29 @@ class EscalatedQuestion(BaseModel):
     mentee_name: Optional[str] = None
     mentor_id: Optional[str] = None
     reason: str = ""
-    status: str = "open"  # open | answered
+    status: str = "open"  # open | answered | dismissed
     answer: Optional[str] = None
     gap_id: Optional[str] = None
     created_at: str
+    # Set when the mentor closes it as not relevant.
+    dismiss_reason: Optional[str] = None
+    dismiss_note: Optional[str] = None
+    closed_by_name: Optional[str] = None
+    closed_at: Optional[str] = None
+
+
+DismissReason = Literal["not_work", "not_serious", "already_answered", "ask_elsewhere"]
+DISMISS_LABELS = {
+    "not_work": "Not about work at Northwind",
+    "not_serious": "Not a serious question",
+    "already_answered": "Already answered",
+    "ask_elsewhere": "Needs a different contact",
+}
+
+
+class DismissQuestionRequest(BaseModel):
+    reason: DismissReason
+    note: str = Field(..., max_length=500)
 
 
 class AnswerQuestionRequest(BaseModel):
@@ -137,7 +157,7 @@ class Gap(BaseModel):
     asked_by: Optional[str] = None
     role: Optional[str] = None
     reason: str = ""
-    status: str = "open"  # open | routed | resolved
+    status: str = "open"  # open | routed | resolved | dismissed
     created_at: str
 
 

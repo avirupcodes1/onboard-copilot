@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
 import { useAuth } from '../auth/AuthContext'
 import { useSection, TASKS_CHANGED } from '../sections'
+import { dismissLabel } from '../qualityRules'
 import ChatWidget from '../components/ChatWidget'
 import TaskBoard from '../components/TaskBoard'
 import { PageHead, TaskSegments, Empty, panel } from '../components/ui'
@@ -50,7 +51,7 @@ function MentorPage({ data }) {
   if (!data) return null
   if (!mentor) return <><PageHead title="My mentor" /><Empty>You don’t have a mentor yet. Your admin will pair you with one.</Empty></>
   const first = mentor.name.split(' ')[0]
-  const waiting = questions.filter((q) => q.status !== 'answered').length
+  const waiting = questions.filter((q) => q.status === 'open').length
   return (
     <>
       <PageHead
@@ -75,14 +76,20 @@ function MentorPage({ data }) {
             <Empty>Nothing sent to {first} yet. Ask the handbook first; anything it can’t answer comes here.</Empty>
           ) : (
             <ul className={`${panel} divide-y divide-doc`}>
-              {[...questions].sort((a, b) => (a.status === 'answered') - (b.status === 'answered')).map((q) => (
+              {[...questions].sort((a, b) => (a.status !== 'open') - (b.status !== 'open')).map((q) => (
                 <li key={q.id} className="px-5 py-4">
                   <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
                     <div className="text-[15.5px] font-semibold leading-snug">{q.question}</div>
-                    <span className={`shrink-0 text-[14px] font-semibold ${q.status === 'answered' ? 'text-ink-faint' : 'text-handoff-ink'}`}>
-                      {q.status === 'answered' ? 'Answered' : 'Waiting'}
+                    <span className={`shrink-0 text-[14px] font-semibold ${q.status === 'open' ? 'text-handoff-ink' : 'text-ink-faint'}`}>
+                      {q.status === 'answered' ? 'Answered' : q.status === 'dismissed' ? 'Closed' : 'Waiting'}
                     </span>
                   </div>
+                  {q.status === 'dismissed' && (
+                    <div className="mt-2.5 rounded-xl bg-paper px-4 py-3 text-[15px] leading-snug text-ink-soft ring-1 ring-doc">
+                      <div className="text-[14px] font-semibold text-ink">{first} closed this: {dismissLabel(q.dismiss_reason)}</div>
+                      {q.dismiss_note && <p className="mt-1">{q.dismiss_note}</p>}
+                    </div>
+                  )}
                   {q.status === 'answered' && q.answer && (
                     <p className="mt-2.5 rounded-xl bg-handoff-wash px-4 py-3 text-[15px] leading-snug text-handoff-ink">
                       <span className="font-semibold">{first}:</span> {q.answer}

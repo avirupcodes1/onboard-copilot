@@ -20,6 +20,7 @@ from .models import (
     AddCommentRequest,
     AddEmployeeRequest,
     AnswerQuestionRequest,
+    DismissQuestionRequest,
     AssignTaskRequest,
     ChatRequest,
     ChatResponse,
@@ -118,7 +119,7 @@ def chat(req: ChatRequest, user: User = Depends(current_user)):
         raise HTTPException(status_code=503, detail=f"{llm.key_env_name()} is not set on the server.")
     # Identity comes from the session, not the request body (no spoofing).
     result = agent.run_onboardbot(
-        question=req.question, role=user.role, team=user.team, employee_id=user.id
+        question=req.question, role=user.role, team=user.team, employee_id=user.id, asker_name=user.name
     )
     return ChatResponse(
         answer=result.get("answer", ""),
@@ -128,6 +129,7 @@ def chat(req: ChatRequest, user: User = Depends(current_user)):
         gap_id=result.get("gap_id"),
         question_id=result.get("question_id"),
         routed_to=result.get("routed_to"),
+        declined=result.get("category") if result.get("category") in ("off_topic", "injection") else None,
         trace=result.get("trace", []),
     )
 
@@ -401,6 +403,8 @@ def answer_question(qid: str, req: AnswerQuestionRequest, user: User = Depends(r
     q = next((x for x in store.questions if x.id == qid), None)
     if not q or q.mentor_id != user.id:
         raise HTTPException(status_code=404, detail="Question not found")
+    if q.status != "open":
+        raise HTTPException(status_code=409, detail="This question is already closed.")
     answer = (req.answer or "").strip()
     problem = quality_rules.answer_problem(answer, q.question)
     if problem:
@@ -414,6 +418,23 @@ def answer_question(qid: str, req: AnswerQuestionRequest, user: User = Depends(r
                 "field": "answer",
             })
     store.answer_question(qid, answer)
+    return q.model_dump()
+
+
+@app.post("/api/mentor/questions/{qid}/dismiss")
+def dismiss_question(qid: str, req: DismissQuestionRequest, user: User = Depends(require("mentor"))):
+    """Close a question that isn't a real work question, with a reason the new hire sees."""
+    store = get_store()
+    q = next((x for x in store.questions if x.id == qid), None)
+    if not q or q.mentor_id != user.id:
+        raise HTTPException(status_code=404, detail="Question not found")
+    if q.status != "open":
+        raise HTTPException(status_code=409, detail="This question is already closed.")
+    note = quality_rules.normalise(req.note)
+    problem = quality_rules.reason_problem(note)
+    if problem:
+        raise HTTPException(status_code=422, detail={"message": problem, "field": "note"})
+    store.dismiss_question(qid, req.reason, note, user.name)
     return q.model_dump()
 
 

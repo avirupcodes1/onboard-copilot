@@ -241,8 +241,22 @@ class Store:
             if q.id == qid:
                 q.answer = answer
                 q.status = "answered"
+                q.closed_at = _now()
                 if q.gap_id:
                     self.resolve_gap(q.gap_id)
+                return q
+        return None
+
+    def dismiss_question(self, qid: str, reason: str, note: str, by_name: str) -> Optional[EscalatedQuestion]:
+        """Close a question as not relevant. Its gap is dropped too: it isn't missing from the docs."""
+        for q in self.questions:
+            if q.id == qid:
+                q.status = "dismissed"
+                q.dismiss_reason, q.dismiss_note = reason, note
+                q.closed_by_name, q.closed_at = by_name, _now()
+                for g in self.gaps:
+                    if g.id == q.gap_id:
+                        g.status = "dismissed"
                 return q
         return None
 

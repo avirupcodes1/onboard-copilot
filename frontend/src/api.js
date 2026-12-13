@@ -65,6 +65,7 @@ export const api = {
   assignTask: (payload) => req('/mentor/assign-task', json(payload)),
   generateTasks: (mentee_id, prompt) => req('/mentor/generate-tasks', json({ mentee_id, prompt })),
   answerQuestion: (id, answer) => req(`/mentor/questions/${id}/answer`, json({ answer })),
+  dismissQuestion: (id, reason, note) => req(`/mentor/questions/${id}/dismiss`, json({ reason, note })),
   mentorSetTaskStatus: (id, status) => req(`/mentor/tasks/${id}/status`, json({ status })),
   mentorDeleteTask: (id) => req(`/mentor/tasks/${id}`, { method: 'DELETE' }),
 

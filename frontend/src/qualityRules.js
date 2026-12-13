@@ -58,3 +58,44 @@ export function answerProblem(answer, question = '') {
   }
   return null
 }
+
+// ─── Closing a question as not relevant ───────────────────────────────────────
+// Labels match DISMISS_LABELS in api/_lib/models.py. Each starts the mentor
+// off with a note they can edit; the new hire reads it.
+export const DISMISS_REASONS = [
+  {
+    key: 'not_work',
+    label: 'Not about work at Northwind',
+    template: 'This isn’t a question about working at Northwind, so I won’t answer it here. Ask me anything about your role, tools or our policies.',
+  },
+  {
+    key: 'not_serious',
+    label: 'Not a serious question',
+    template: 'This doesn’t look like a serious work question, so I’m closing it. If there’s a real question behind it, ask it again in a bit more detail.',
+  },
+  {
+    key: 'already_answered',
+    label: 'Already answered',
+    template: 'We’ve already covered this. Check my earlier answer under My mentor, and ask again if something is still unclear.',
+  },
+  {
+    key: 'ask_elsewhere',
+    label: 'Needs a different contact',
+    template: 'I’m not the right person for this one. Please ask the People team in #ask-people, who can answer it properly.',
+  },
+]
+export const dismissLabel = (key) => DISMISS_REASONS.find((r) => r.key === key)?.label || 'Closed'
+
+export function reasonProblem(note) {
+  const flat = normalise(note)
+  if (!flat) return 'Tell the new hire why in a sentence.'
+  if (flat.length < 15 || (flat.match(/[A-Za-z]{2,}/g) || []).length < 3) {
+    return 'Give a short reason in a full sentence, so the new hire knows what to do instead.'
+  }
+  const letters = flat.replace(/[^A-Za-z]/g, '')
+  if (letters.length > 12 && letters === letters.toUpperCase()) return 'Avoid writing the reason in capital letters.'
+  if ((flat.match(/[A-Za-z']+/g) || []).some((w) => BLOCKED.has(w.toLowerCase()))) {
+    return 'Keep the reason professional. The new hire will read it as written.'
+  }
+  return null
+}

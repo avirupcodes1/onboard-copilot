@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Loader2, Trash2, Upload, Check } from 'lucide-react'
 import { api } from '../api'
+import { dismissLabel } from '../qualityRules'
 import { useSection } from '../sections'
 import { field, primaryBtn, quietBtn, panel, PageHead, Empty } from '../components/ui'
 
@@ -263,15 +264,18 @@ function Handbook({ data, reload }) {
 
 // ─── Gaps ─────────────────────────────────────────────────────────────────────
 function Gaps({ data, reload }) {
-  const open = data.gaps.filter((g) => g.status !== 'resolved')
-  const resolved = data.gaps.filter((g) => g.status === 'resolved')
+  // A gap whose question the mentor closed as not relevant isn't missing from the docs.
+  const open = data.gaps.filter((g) => g.status !== 'resolved' && g.status !== 'dismissed')
+  const resolved = data.gaps.filter((g) => g.status === 'resolved' || g.status === 'dismissed')
   const Item = ({ g }) => (
     <li className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0">
-        <div className={`text-[15.5px] font-semibold leading-snug ${g.status === 'resolved' ? 'text-ink-faint' : ''}`}>{g.question}</div>
+        <div className={`text-[15.5px] font-semibold leading-snug ${g.status === 'resolved' || g.status === 'dismissed' ? 'text-ink-faint' : ''}`}>{g.question}</div>
         <div className="mt-1 text-[14px] text-ink-faint">{[g.asked_by && `Asked by ${g.asked_by}`, g.reason].filter(Boolean).join('. ')}</div>
       </div>
-      {g.status === 'resolved' ? (
+      {g.status === 'dismissed' ? (
+        <span className="shrink-0 text-[14px] font-medium text-ink-faint">Closed by the mentor as not relevant</span>
+      ) : g.status === 'resolved' ? (
         <span className="flex shrink-0 items-center gap-1.5 text-[14px] font-medium text-ink-faint"><Check size={15} aria-hidden="true" /> Resolved</span>
       ) : (
         <button onClick={async () => { await api.resolveGap(g.id); reload() }} className={`${quietBtn} shrink-0 !py-2 text-[14.5px]`}>Mark resolved</button>
@@ -296,7 +300,7 @@ function Gaps({ data, reload }) {
           )}
           {resolved.length > 0 && (
             <section>
-              <h2 className="mb-3 text-[19px] font-bold tracking-[-0.02em]">Resolved <span className="text-ink-faint">{resolved.length}</span></h2>
+              <h2 className="mb-3 text-[19px] font-bold tracking-[-0.02em]">Closed <span className="text-ink-faint">{resolved.length}</span></h2>
               <ul className={`${panel} divide-y divide-doc`}>{resolved.map((g) => <Item key={g.id} g={g} />)}</ul>
             </section>
           )}
@@ -309,8 +313,8 @@ function Gaps({ data, reload }) {
 // ─── Mentor questions ─────────────────────────────────────────────────────────
 function Questions({ data }) {
   const mentorName = (id) => data.mentors.find((m) => m.id === id)?.name || 'a mentor'
-  const qs = [...data.questions].sort((a, b) => (a.status === 'answered') - (b.status === 'answered'))
-  const waiting = qs.filter((q) => q.status !== 'answered').length
+  const qs = [...data.questions].sort((a, b) => (a.status !== 'open') - (b.status !== 'open'))
+  const waiting = qs.filter((q) => q.status === 'open').length
   return (
     <>
       <PageHead
@@ -325,12 +329,14 @@ function Questions({ data }) {
             <li key={q.id} className="px-5 py-4">
               <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
                 <div className="text-[15.5px] font-semibold leading-snug">{q.question}</div>
-                <span className={`shrink-0 text-[14px] font-semibold ${q.status === 'answered' ? 'text-ink-faint' : 'text-handoff-ink'}`}>
-                  {q.status === 'answered' ? 'Answered' : 'Waiting'}
+                <span className={`shrink-0 text-[14px] font-semibold ${q.status === 'open' ? 'text-handoff-ink' : 'text-ink-faint'}`}>
+                  {q.status === 'answered' ? 'Answered' : q.status === 'dismissed' ? 'Not relevant' : 'Waiting'}
                 </span>
               </div>
-              <div className="mt-1 text-[14px] text-ink-faint">{q.mentee_name || 'A new hire'} asked {mentorName(q.mentor_id)}</div>
-              {q.answer && <p className="mt-2.5 rounded-xl bg-paper px-4 py-3 text-[14.5px] leading-snug text-ink-soft">{q.answer}</p>}
+              <div className="mt-1 text-[14px] text-ink-faint">
+                {q.mentee_name || 'A new hire'} asked {mentorName(q.mentor_id)}{q.status === 'dismissed' ? `. Closed: ${dismissLabel(q.dismiss_reason)}` : ''}
+              </div>
+              {(q.answer || q.dismiss_note) && <p className="mt-2.5 rounded-xl bg-paper px-4 py-3 text-[14.5px] leading-snug text-ink-soft">{q.answer || q.dismiss_note}</p>}
             </li>
           ))}
         </ul>
