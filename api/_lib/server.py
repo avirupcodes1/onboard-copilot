@@ -20,6 +20,7 @@ from . import agent, auth, doc_store, kv, llm, rag, quality_rules
 from .models import (
     AddCommentRequest,
     AddEmployeeRequest,
+    UpdateEmployeeRequest,
     AnswerQuestionRequest,
     DismissQuestionRequest,
     ForwardRequest,
@@ -482,7 +483,8 @@ def dismiss_question(qid: str, req: DismissQuestionRequest, user: User = Depends
 def admin_overview(user: User = Depends(require("admin"))):
     store = get_store()
     return {
-        "employees": [_mentee_view(store, e) for e in store.employees],
+        "employees": [{**_mentee_view(store, e), "email": (auth.account(e["id"]) or {}).get("email", "")}
+                      for e in store.employees],
         "mentors": store.mentors,
         "documents": [d.model_dump() for d in store.list_documents()],
         "gaps": [g.model_dump() for g in store.gaps],
@@ -499,8 +501,7 @@ def add_employee(req: AddEmployeeRequest, user: User = Depends(require("admin"))
         raise HTTPException(status_code=400, detail="Unknown mentor")
     if auth.email_exists(req.email):
         raise HTTPException(status_code=400, detail="That email is already in use")
-    parts = [p for p in req.name.strip().split() if p]
-    initials = ((parts[0][:1] if parts else "") + (parts[-1][:1] if len(parts) > 1 else "")).upper() or "NH"
+    initials = _initials(req.name)
     emp_id = f"emp-{uuid.uuid4().hex[:6]}"
     emp = {
         "id": emp_id, "name": req.name.strip(), "role": req.role, "team": req.team,
@@ -512,6 +513,40 @@ def add_employee(req: AddEmployeeRequest, user: User = Depends(require("admin"))
         "team": req.team, "mentor_id": req.mentor_id, "initials": initials,
     })
     return _mentee_view(store, emp)
+
+
+@app.patch("/api/admin/employees/{emp_id}")
+def update_employee(emp_id: str, req: UpdateEmployeeRequest, user: User = Depends(require("admin"))):
+    store = get_store()
+    emp = store.employee_by_id(emp_id)
+    if not emp:
+        raise HTTPException(status_code=404, detail="New hire not found")
+    name = " ".join(req.name.split())
+    email = req.email.strip().lower()
+    if not name:
+        raise HTTPException(status_code=422, detail={"message": "Add their full name.", "field": "name"})
+    if not _EMAIL_RE.match(email):
+        raise HTTPException(status_code=422, detail={"message": "Enter a work email like name@company.com.", "field": "email"})
+    if not store.mentor_by_id(req.mentor_id):
+        raise HTTPException(status_code=422, detail={"message": "Choose a mentor from the list.", "field": "mentor_id"})
+    if auth.email_exists(email, except_id=emp_id):
+        raise HTTPException(status_code=409, detail={"message": "Someone else already signs in with that email.", "field": "email"})
+    team = (req.team or "").strip() or None
+    changes = {"name": name, "role": req.role.strip() or "New Hire", "team": team,
+               "mentor_id": req.mentor_id, "initials": _initials(name)}
+    account = {**(auth.account(emp_id) or {"id": emp_id, "role": "mentee"}),
+               "name": name, "email": email, "team": team, "mentor_id": req.mentor_id,
+               "initials": changes["initials"]}
+    updated = store.update_employee(emp_id, changes, account)
+    return {**_mentee_view(store, updated), "email": email}
+
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _initials(name: str) -> str:
+    parts = [p for p in name.strip().split() if p]
+    return ((parts[0][:1] if parts else "") + (parts[-1][:1] if len(parts) > 1 else "")).upper() or "NH"
 
 
 @app.get("/api/documents")

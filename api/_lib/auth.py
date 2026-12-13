@@ -46,18 +46,22 @@ _RUNTIME: dict = {}
 
 
 def _find_by_email(email: str):
+    # Saved accounts come first: an admin's edit of a seeded account replaces it.
     email = (email or "").strip().lower()
-    if email in _BY_EMAIL:
-        return _BY_EMAIL[email]
-    return next((a for a in _RUNTIME.values() if a["email"] == email), None)
+    found = next((a for a in _RUNTIME.values() if a["email"] == email), None)
+    if found:
+        return found
+    seeded = _BY_EMAIL.get(email)
+    return seeded if seeded and seeded["id"] not in _RUNTIME else None
 
 
 def _find_by_id(uid: str):
-    return _BY_ID.get(uid) or _RUNTIME.get(uid)
+    return _RUNTIME.get(uid) or _BY_ID.get(uid)
 
 
-def email_exists(email: str) -> bool:
-    return _find_by_email(email) is not None
+def email_exists(email: str, except_id: Optional[str] = None) -> bool:
+    acc = _find_by_email(email)
+    return acc is not None and acc["id"] != except_id
 
 
 def register_account(user: dict) -> dict:
@@ -140,7 +144,7 @@ def user_from_token(token: Optional[str]) -> Optional[User]:
 
 
 def account(user_id: str) -> Optional[dict]:
-    return _BY_ID.get(user_id)
+    return _find_by_id(user_id)
 
 
 def all_users() -> List[dict]:

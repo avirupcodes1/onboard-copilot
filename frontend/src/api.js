@@ -98,6 +98,7 @@ export const api = {
   // admin
   adminOverview: () => req('/admin/overview'),
   addEmployee: (payload) => req('/admin/employees', json(payload)),
+  updateEmployee: (id, payload) => req(`/admin/employees/${id}`, { ...json(payload), method: 'PATCH' }),
   uploadDocument: (file) => {
     const fd = new FormData()
     fd.append('file', file)

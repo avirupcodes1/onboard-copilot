@@ -123,6 +123,14 @@ class AddEmployeeRequest(BaseModel):
     mentor_id: str
 
 
+class UpdateEmployeeRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    email: str = Field(min_length=3, max_length=120)
+    role: str = Field(default="New Hire", max_length=60)  # job title
+    team: Optional[str] = Field(default=None, max_length=60)
+    mentor_id: str
+
+
 # ─── Plan builder ─────────────────────────────────────────────────────────────
 class PlanResponse(BaseModel):
     tasks: List[Task] = Field(default_factory=list)

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Loader2, Trash2, Upload, Check } from 'lucide-react'
+import { Loader2, Trash2, Upload, Check, Pencil } from 'lucide-react'
 import { api } from '../api'
 import { dismissLabel } from '../qualityRules'
 import { useSection } from '../sections'
@@ -9,67 +9,103 @@ import { useConfirm } from '../components/ConfirmDialog'
 // Admin workspace: one page per area, picked from the top bar's tabs.
 
 // ─── New hires ────────────────────────────────────────────────────────────────
+const BLANK = { name: '', email: '', role: '', team: '', mentor_id: '' }
+
 function People({ data, reload }) {
   const employees = data.employees
   const mentors = data.mentors
   const mentorName = (id) => mentors.find((m) => m.id === id)?.name || 'Not assigned'
   const avg = employees.length ? Math.round(employees.reduce((s, e) => s + (e.progress || 0), 0) / employees.length) : 0
-  const [adding, setAdding] = useState(false)
-  const [form, setForm] = useState({ name: '', email: '', role: '', team: '', mentor_id: '' })
+  // null: no form. Otherwise the form's fields, plus `editing` (the person) when changing someone.
+  const [form, setForm] = useState(null)
   const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState('')
+  const [msg, setMsg] = useState({ text: '', field: '' })
+  const formRef = useRef(null)
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
+  const editing = form?.editing
+
+  function open(next) {
+    setForm(next)
+    setMsg({ text: '', field: '' })
+    requestAnimationFrame(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      formRef.current?.querySelector('input')?.focus({ preventScroll: true })
+    })
+  }
+
+  function startEdit(e) {
+    open({ name: e.name, email: e.email || '', role: e.role || '', team: e.team || '', mentor_id: e.mentor_id || '', editing: e })
+  }
 
   async function submit(e) {
     e.preventDefault()
-    if (!form.name.trim() || !form.email.trim() || !form.mentor_id) {
-      setMsg('Add a name, a work email and a mentor to continue.')
+    const missing = !form.name.trim() ? 'name' : !form.email.trim() ? 'email' : !form.mentor_id ? 'mentor_id' : ''
+    if (missing) {
+      setMsg({ text: 'Add a name, a work email and a mentor to continue.', field: missing })
       return
     }
     setBusy(true)
-    setMsg('')
+    setMsg({ text: '', field: '' })
+    const payload = { name: form.name, email: form.email, role: form.role.trim() || 'New Hire', team: form.team, mentor_id: form.mentor_id }
     try {
-      await api.addEmployee({ ...form, role: form.role.trim() || 'New Hire' })
-      setForm({ name: '', email: '', role: '', team: '', mentor_id: '' })
-      setAdding(false)
+      if (editing) await api.updateEmployee(editing.id, payload)
+      else await api.addEmployee(payload)
+      setForm(null)
       await reload()
     } catch (err) {
-      setMsg(err.message)
+      setMsg({ text: err.message, field: err.field || '' })
     } finally {
       setBusy(false)
     }
   }
+
+  const bad = (k) => (msg.field === k ? ' !border-red-500' : '')
+  const movesQuestions = editing && editing.open_questions > 0 && form.mentor_id && form.mentor_id !== editing.mentor_id
+  const editButton = (e) => (
+    <button onClick={() => startEdit(e)} aria-label={`Edit ${e.name}’s details`} className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[14px] font-semibold text-ink-soft ring-1 ring-doc-deep transition hover:text-ink hover:ring-ink-faint">
+      <Pencil size={14} aria-hidden="true" /> Edit
+    </button>
+  )
 
   return (
     <>
       <PageHead
         title="New hires"
         lede={employees.length ? `${employees.length} people onboarding with ${mentors.length} mentors. On average they’re ${avg}% through their first-week tasks.` : 'Nobody is onboarding yet.'}
-        action={!adding && <button onClick={() => setAdding(true)} className={primaryBtn}>Add a new hire</button>}
+        action={!form && <button onClick={() => open({ ...BLANK })} className={primaryBtn}>Add a new hire</button>}
       />
 
-      {adding && (
-        <form onSubmit={submit} className={`${panel} mb-8 p-6`} noValidate>
-          <h2 className="text-[19px] font-bold tracking-[-0.02em]">Add a new hire</h2>
-          <p className="mt-1 text-[15px] text-ink-soft">They can sign in right away with the demo password, password123.</p>
+      {form && (
+        <form ref={formRef} onSubmit={submit} className={`${panel} mb-8 scroll-mt-24 p-6`} noValidate>
+          <h2 className="text-[19px] font-bold tracking-[-0.02em]">{editing ? `Edit ${editing.name}’s details` : 'Add a new hire'}</h2>
+          <p className="mt-1 text-[15px] text-ink-soft">
+            {editing
+              ? 'Changes apply right away. If you change the email, they sign in with the new one; their password stays the same.'
+              : 'They can sign in right away with the demo password, password123.'}
+          </p>
           <div className="mt-5 grid gap-4 sm:grid-cols-2">
-            <label className="text-[14.5px] font-semibold">Full name<input value={form.name} onChange={set('name')} className={field} autoComplete="off" /></label>
-            <label className="text-[14.5px] font-semibold">Work email<input type="email" value={form.email} onChange={set('email')} className={field} autoComplete="off" /></label>
+            <label className="text-[14.5px] font-semibold">Full name<input value={form.name} onChange={set('name')} className={field + bad('name')} autoComplete="off" /></label>
+            <label className="text-[14.5px] font-semibold">Work email<input type="email" value={form.email} onChange={set('email')} className={field + bad('email')} autoComplete="off" /></label>
             <label className="text-[14.5px] font-semibold">Job title <span className="font-normal text-ink-faint">(optional)</span><input value={form.role} onChange={set('role')} placeholder="Software Engineer" className={field} /></label>
             <label className="text-[14.5px] font-semibold">Team <span className="font-normal text-ink-faint">(optional)</span><input value={form.team} onChange={set('team')} placeholder="Engineering" className={field} /></label>
             <label className="text-[14.5px] font-semibold sm:col-span-2">Mentor
-              <select value={form.mentor_id} onChange={set('mentor_id')} className={field}>
+              <select value={form.mentor_id} onChange={set('mentor_id')} className={field + bad('mentor_id')}>
                 <option value="">Choose a mentor</option>
                 {mentors.map((m) => <option key={m.id} value={m.id}>{m.name}, {m.team}</option>)}
               </select>
+              {movesQuestions && (
+                <span className="mt-1.5 block text-[14px] font-normal text-handoff-ink">
+                  {editing.open_questions === 1 ? 'Their open question moves' : `Their ${editing.open_questions} open questions move`} to {mentorName(form.mentor_id)}.
+                </span>
+              )}
             </label>
           </div>
-          {msg && <p role="alert" className="mt-4 rounded-xl bg-indigo-50 px-4 py-2.5 text-[14.5px] text-indigo-800">{msg}</p>}
+          {msg.text && <p role="alert" className="mt-4 rounded-xl bg-indigo-50 px-4 py-2.5 text-[14.5px] text-indigo-800">{msg.text}</p>}
           <div className="mt-6 flex flex-wrap gap-3">
             <button disabled={busy} className={primaryBtn}>
-              {busy && <Loader2 size={17} className="animate-spin" aria-hidden="true" />} Add new hire
+              {busy && <Loader2 size={17} className="animate-spin" aria-hidden="true" />} {editing ? 'Save changes' : 'Add new hire'}
             </button>
-            <button type="button" onClick={() => { setAdding(false); setMsg('') }} className={quietBtn}>Cancel</button>
+            <button type="button" onClick={() => { setForm(null); setMsg({ text: '', field: '' }) }} className={quietBtn}>Cancel</button>
           </div>
         </form>
       )}
@@ -84,10 +120,11 @@ function People({ data, reload }) {
             <li key={e.id} className="px-5 py-4">
               <div className="flex items-center gap-3">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-indigo-50 text-[13px] font-bold text-indigo-700">{e.initials}</span>
-                <div className="min-w-0 leading-tight">
+                <div className="min-w-0 flex-1 leading-tight">
                   <div className="font-semibold">{e.name}</div>
                   <div className="truncate text-[14px] text-ink-faint">{[e.role, e.team].filter(Boolean).join(', ')}</div>
                 </div>
+                {editButton(e)}
               </div>
               <div className="mt-3 flex gap-1" aria-hidden="true">
                 {Array.from({ length: e.tasks_total || 0 }, (_, i) => (
@@ -108,7 +145,8 @@ function People({ data, reload }) {
                 <th className="px-6 pb-3 pt-5 font-semibold">Name</th>
                 <th className="px-3 pb-3 pt-5 font-semibold">Mentor</th>
                 <th className="px-3 pb-3 pt-5 font-semibold">Open questions</th>
-                <th className="w-64 px-6 pb-3 pt-5 font-semibold">First-week tasks</th>
+                <th className="w-64 px-3 pb-3 pt-5 font-semibold">First-week tasks</th>
+                <th className="px-6 pb-3 pt-5"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-doc border-t border-doc">
@@ -127,7 +165,7 @@ function People({ data, reload }) {
                   <td className="px-3 py-4">
                     {e.open_questions ? <span className="font-semibold text-handoff-ink">{e.open_questions} waiting</span> : <span className="text-ink-faint">None</span>}
                   </td>
-                  <td className="px-6 py-4">
+                  <td className="px-3 py-4">
                     <div className="flex items-center gap-3">
                       <div className="flex flex-1 gap-1" aria-hidden="true">
                         {Array.from({ length: e.tasks_total || 0 }, (_, i) => (
@@ -137,6 +175,7 @@ function People({ data, reload }) {
                       <span className="w-12 shrink-0 text-right text-[14px] text-ink-soft">{e.tasks_done} of {e.tasks_total}</span>
                     </div>
                   </td>
+                  <td className="px-6 py-4 text-right">{editButton(e)}</td>
                 </tr>
               ))}
             </tbody>
