@@ -9,7 +9,7 @@ a warm instance. Swap `Store` for Postgres/Upstash to make writes durable.
 import json
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from . import rag
@@ -22,6 +22,8 @@ _DOCS_DIR = os.path.join(_SEED_DIR, "docs")
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
+
+STATUS_LABELS = {"pending": "To do", "in-progress": "In progress", "done": "Completed"}
 
 # Pre-assigned tasks so every mentee dashboard is populated on first load.
 _SEED_TASKS = [
@@ -56,6 +58,10 @@ class Store:
         self.tasks: List[dict] = []
         self.gaps: List[Gap] = []
         self.questions: List[EscalatedQuestion] = []
+        # Task collaboration: comments, files and history, keyed by task id.
+        self.comments: Dict[str, List[dict]] = {}
+        self.attachments: Dict[str, List[dict]] = {}
+        self.activity: Dict[str, List[dict]] = {}
         self._seed()
 
     # ── seeding ───────────────────────────────────────────────────────────────
@@ -78,6 +84,12 @@ class Store:
             self.employees = data.get("employees", [])
 
         self.tasks = [dict(t) for t in _SEED_TASKS]
+        created = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
+        for t in self.tasks:
+            self.log(t["id"], t.get("assigned_by"), t.get("assigned_by_name"), "created", "created this task", at=created)
+            if t.get("status") != "pending":
+                self.log(t["id"], t.get("assigned_to"), self._name(t.get("assigned_to")), "status",
+                         f"moved this to {STATUS_LABELS[t['status']]}", at=created, frm="pending", to=t["status"])
         self.questions = [
             EscalatedQuestion(id=f"q-{uuid.uuid4().hex[:8]}", status="open", created_at=_now(), **_SEED_ESCALATION)
         ]
@@ -108,25 +120,96 @@ class Store:
     def tasks_for(self, emp_id: str) -> List[dict]:
         return [t for t in self.tasks if t.get("assigned_to") == emp_id]
 
+    def task_by_id(self, task_id: str) -> Optional[dict]:
+        return next((t for t in self.tasks if t.get("id") == task_id), None)
+
     def add_task(self, task: dict) -> dict:
         task.setdefault("id", f"task-{uuid.uuid4().hex[:8]}")
         self.tasks.append(task)
+        self.log(task["id"], task.get("assigned_by"), task.get("assigned_by_name"), "created", "created this task")
         return task
 
     def add_tasks(self, tasks: List[dict]) -> List[dict]:
         return [self.add_task(t) for t in tasks]
 
-    def update_task_status(self, task_id: str, status: str) -> Optional[dict]:
-        for t in self.tasks:
-            if t.get("id") == task_id:
-                t["status"] = status
-                return t
-        return None
+    def update_task_status(self, task_id: str, status: str, actor: Optional[dict] = None) -> Optional[dict]:
+        t = self.task_by_id(task_id)
+        if not t:
+            return None
+        before = t.get("status") or "pending"
+        t["status"] = status
+        if before != status:
+            self.log(task_id, (actor or {}).get("id"), (actor or {}).get("name"), "status",
+                     f"moved this to {STATUS_LABELS.get(status, status)}", frm=before, to=status)
+        return t
 
     def delete_task(self, task_id: str) -> bool:
         for i, t in enumerate(self.tasks):
             if t.get("id") == task_id:
                 del self.tasks[i]
+                for bucket in (self.comments, self.attachments, self.activity):
+                    bucket.pop(task_id, None)
+                return True
+        return False
+
+    # ── task collaboration: activity, comments, attachments ──────────────────
+    def _name(self, person_id: Optional[str]) -> Optional[str]:
+        p = self.employee_by_id(person_id or "") or self.mentor_by_id(person_id or "")
+        return p.get("name") if p else None
+
+    def log(self, task_id: str, actor_id: Optional[str], actor_name: Optional[str], kind: str, text: str,
+            at: Optional[str] = None, **extra) -> dict:
+        entry = {"id": f"act-{uuid.uuid4().hex[:8]}", "task_id": task_id, "kind": kind, "text": text,
+                 "actor_id": actor_id, "actor_name": actor_name or "Someone", "at": at or _now(), **extra}
+        self.activity.setdefault(task_id, []).append(entry)
+        return entry
+
+    def activity_for(self, task_id: str) -> List[dict]:
+        return sorted(self.activity.get(task_id, []), key=lambda e: e["at"])
+
+    def comments_for(self, task_id: str) -> List[dict]:
+        return list(self.comments.get(task_id, []))
+
+    def add_comment(self, task_id: str, author: dict, body: str, mentions: List[dict]) -> dict:
+        c = {"id": f"c-{uuid.uuid4().hex[:8]}", "task_id": task_id, "body": body, "created_at": _now(),
+             "author_id": author["id"], "author_name": author["name"], "author_role": author["role"],
+             "mentions": [{"id": m["id"], "name": m["name"]} for m in mentions]}
+        self.comments.setdefault(task_id, []).append(c)
+        names = ", ".join(m["name"] for m in mentions)
+        self.log(task_id, author["id"], author["name"], "comment",
+                 f"commented and mentioned {names}" if mentions else "commented",
+                 comment_id=c["id"], mentions=c["mentions"])
+        return c
+
+    def delete_comment(self, task_id: str, comment_id: str, actor: dict) -> bool:
+        items = self.comments.get(task_id, [])
+        for i, c in enumerate(items):
+            if c["id"] == comment_id:
+                del items[i]
+                self.log(task_id, actor["id"], actor["name"], "comment_deleted", "deleted a comment")
+                return True
+        return False
+
+    def attachments_for(self, task_id: str) -> List[dict]:
+        return [{k: v for k, v in a.items() if k != "data"} for a in self.attachments.get(task_id, [])]
+
+    def add_attachment(self, task_id: str, uploader: dict, name: str, content_type: str, data: bytes) -> dict:
+        a = {"id": f"f-{uuid.uuid4().hex[:8]}", "task_id": task_id, "name": name, "size": len(data),
+             "content_type": content_type, "data": data, "created_at": _now(),
+             "uploaded_by": uploader["id"], "uploaded_by_name": uploader["name"]}
+        self.attachments.setdefault(task_id, []).append(a)
+        self.log(task_id, uploader["id"], uploader["name"], "attachment", f"attached {name}", attachment_id=a["id"])
+        return {k: v for k, v in a.items() if k != "data"}
+
+    def attachment(self, task_id: str, attachment_id: str) -> Optional[dict]:
+        return next((a for a in self.attachments.get(task_id, []) if a["id"] == attachment_id), None)
+
+    def delete_attachment(self, task_id: str, attachment_id: str, actor: dict) -> bool:
+        items = self.attachments.get(task_id, [])
+        for i, a in enumerate(items):
+            if a["id"] == attachment_id:
+                del items[i]
+                self.log(task_id, actor["id"], actor["name"], "attachment_removed", f"removed {a['name']}")
                 return True
         return False
 

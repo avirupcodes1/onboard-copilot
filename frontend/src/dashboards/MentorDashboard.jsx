@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Loader2, Sparkles } from 'lucide-react'
 import { api } from '../api'
-import { useSection } from '../sections'
+import { useSection, TASKS_CHANGED } from '../sections'
 import TaskBoard from '../components/TaskBoard'
 import { titleProblem, answerProblem } from '../qualityRules'
 import { field, primaryBtn, quietBtn, panel, PageHead, Empty, TaskSegments } from '../components/ui'
@@ -348,7 +348,11 @@ export default function MentorDashboard() {
     () => api.mentorOverview().then((d) => { setData(d); setError('') }).catch((e) => setError(e.message || 'Couldn’t load your workspace.')),
     [],
   )
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    load()
+    addEventListener(TASKS_CHANGED, load)
+    return () => removeEventListener(TASKS_CHANGED, load)
+  }, [load])
 
   if (error && !data) return <Empty>{error} Refresh the page to try again.</Empty>
   if (!data) return <div className="py-16 text-center text-[15px] text-ink-faint">Loading…</div>
