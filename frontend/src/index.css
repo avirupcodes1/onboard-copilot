@@ -52,11 +52,19 @@ body {
 .cite-chip:hover::before, .cite-chip:focus-visible::before, .cite-chip[data-on='true']::before { background: #fff; }
 
 /* ── Hero: the handbook as a 3D stack ─────────────────────────────────────── */
-.hero-stage { position: relative; height: 560px; perspective: 1600px; perspective-origin: 50% 35%; }
+.hero-stage { position: relative; height: 560px; }  /* the hero's empty right column the scene starts in */
+/* One fixed layer behind all content; JS sets --cx/--cy/--s/--o per frame. */
+.bg-layer { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+.bg-stage {
+  position: absolute; left: 0; top: 0; width: 560px; height: 560px;
+  perspective: 1600px; perspective-origin: 50% 35%;
+  transform: translate3d(calc(var(--cx, -2000px) - 280px), calc(var(--cy, 0px) - 280px), 0) scale(var(--s, 1));
+  opacity: var(--o, 1); will-change: transform, opacity;
+}
 .hero-scene {
   position: absolute; inset: 0; transform-style: preserve-3d;
   transform: rotateX(var(--tx, 0deg)) rotateY(var(--ty, 0deg));
-  transition: transform .7s cubic-bezier(.2,.7,.2,1);
+  transition: transform .6s cubic-bezier(.2,.7,.2,1);
 }
 .floor-shadow {
   position: absolute; left: 50%; top: 58%; width: 520px; height: 300px; margin: -150px 0 0 -260px;
@@ -65,17 +73,18 @@ body {
 }
 .deck {
   position: absolute; left: 41%; top: 57%; width: 320px; height: 400px; margin: -200px 0 0 -160px;
-  transform-style: preserve-3d; transform: rotateX(58deg) rotateZ(-36deg);
+  transform-style: preserve-3d; transform: rotateX(58deg) rotateZ(var(--rz, -36deg));
 }
 .page {
   position: absolute; inset: 0; border-radius: 14px; background: #fff;
   border: 1px solid #CFC4E3; transform-style: preserve-3d;
+  --z: calc(var(--i) * var(--gap, 13px));
   transform: translateZ(var(--z));
   animation: page-in .7s cubic-bezier(.2,.8,.2,1) backwards; animation-delay: var(--d);
 }
 .page:not(.page-top) { background: #EEE9F6; }
 .page-tab {
-  position: absolute; left: 100%; top: var(--tab-y); height: 34px; padding: 0 14px 0 30px;
+  position: absolute; left: 100%; top: var(--tab-y); height: 34px; padding: 0 14px 0 var(--pad, 30px);
   display: flex; align-items: center; border-radius: 0 9px 9px 0;
   background: inherit; border: 1px solid #CFC4E3; border-left: 0;
   font-size: 14px; font-weight: 650; color: #4A4263; white-space: nowrap;
@@ -110,7 +119,7 @@ body {
   background: linear-gradient(rgba(226,0,116,.28), rgba(226,0,116,0));
 }
 .float-card {
-  position: absolute; transform-style: preserve-3d;
+  position: absolute; transform-style: preserve-3d; opacity: var(--co, 1);
   animation: card-in .7s cubic-bezier(.2,.8,.2,1) backwards;
 }
 .answer-card { top: -5%; right: -22px; width: 285px; transform: translateZ(170px); animation-delay: 1.05s; }
@@ -130,34 +139,96 @@ body {
 .iso-path { position: absolute; background: #B9AED3; border-radius: 3px; transform: translateZ(1px); }
 .iso-path.hot { background: #F080BA; }
 .iso-path.warm { background: #F5C77E; }
-.block {
+.iso-block {
   --h: 24px; --top: #fff; --side: #E4DDF0; --side2: #CFC4E3; --text: #1A1430;
   position: absolute; width: 92px; height: 92px; transform-style: preserve-3d;
 }
-.block > .face { position: absolute; }
-.block .top {
+.iso-block > .face { position: absolute; }
+.iso-block .top {
   inset: 0; transform: translateZ(var(--h)); background: var(--top); border-radius: 6px;
   display: flex; align-items: center; justify-content: center; text-align: center;
   font-size: 15px; font-weight: 700; color: var(--text); line-height: 1.05; padding: 6px;
   box-shadow: inset 0 0 0 1px rgba(26,20,48,.08);
 }
-.block .front { left: 0; right: 0; bottom: 0; height: var(--h); background: var(--side); transform-origin: bottom; transform: rotateX(-90deg); }
-.block .right { top: 0; bottom: 0; right: 0; width: var(--h); background: var(--side2); transform-origin: right; transform: rotateY(90deg); }
-.block.hot { --top: #E20074; --side: #C00063; --side2: #9E0051; --text: #fff; }
-.block.warm { --top: #F0A030; --side: #D88A1C; --side2: #B87012; --text: #3D2500; }
+.iso-block .front { left: 0; right: 0; bottom: 0; height: var(--h); background: var(--side); transform-origin: bottom; transform: rotateX(-90deg); }
+.iso-block .right { top: 0; bottom: 0; right: 0; width: var(--h); background: var(--side2); transform-origin: right; transform: rotateY(90deg); }
+.iso-block.hot { --top: #E20074; --side: #C00063; --side2: #9E0051; --text: #fff; }
+.iso-block.warm { --top: #F0A030; --side: #D88A1C; --side2: #B87012; --text: #3D2500; }
 
 @media (max-width: 1023px) {
   .hero-stage { height: 500px; }
 }
 @media (max-width: 640px) {
-  .hero-stage { height: 400px; margin-top: 8px; }
-  .hero-scene { scale: .6; }
+  .hero-stage { height: 360px; margin-top: 8px; }
   .deck { left: 50%; top: 60%; }
   .answer-card { top: -14%; right: -26%; }
   .handoff-card { bottom: -10%; left: -24%; transform: translateZ(220px); }
   .iso-stage { height: 300px; }
   .iso-plane { scale: .66; }
 }
+/* ── Sign-in: employee badges hanging from a lanyard rail ─────────────────── */
+.badge-rack {
+  position: relative; display: flex; justify-content: center; gap: 22px;
+  padding-top: 46px; perspective: 1400px; perspective-origin: 50% 0%;
+}
+.badge-rail { position: absolute; top: 14px; left: 4%; right: 4%; height: 3px; border-radius: 3px; background: #CFC4E3; }
+.badge {
+  --band: #E20074; --band-ink: #fff; --ry: 0deg; --tz: 0px;
+  position: relative; width: 196px; min-height: 284px; display: flex; flex-direction: column;
+  border-radius: 18px; background: #fff; text-align: left; color: #1A1430;
+  box-shadow: 0 1px 0 rgba(26,20,48,.06), 0 18px 40px -26px rgba(26,20,48,.5);
+  outline: 1px solid rgba(26,20,48,.07); outline-offset: -1px;
+  transform-origin: 50% -40px;
+  transform: rotateX(9deg) rotateY(var(--ry)) translateZ(var(--tz));
+  transition: transform .55s cubic-bezier(.2,.8,.2,1), box-shadow .35s, opacity .35s;
+  cursor: pointer;
+}
+.badge:nth-of-type(1) { --ry: 16deg; }
+.badge:nth-of-type(3) { --ry: -16deg; }
+.badge[data-role='mentor'] { --band: #F0A030; --band-ink: #3D2500; }
+.badge[data-role='admin'] { --band: #1A1430; }
+.badge[data-active='false'] { opacity: .8; }
+.badge[data-active='false']:hover { --tz: 26px; opacity: 1; }
+.badge[data-active='true'] {
+  --ry: 0deg; --tz: 70px; opacity: 1;
+  box-shadow: 0 0 0 2px var(--band), 0 34px 60px -28px rgba(26,20,48,.6);
+}
+.badge[data-swing='0'] { animation: swing-a 1.2s cubic-bezier(.3,.6,.3,1); }
+.badge[data-swing='1'] { animation: swing-b 1.2s cubic-bezier(.3,.6,.3,1); }
+.badge:focus-visible { outline: 3px solid #E20074; outline-offset: 4px; }
+/* The strap that hangs the badge from the rail. */
+.badge-strap { position: absolute; left: 50%; top: -34px; width: 12px; height: 38px; margin-left: -6px; border-radius: 3px 3px 0 0; background: var(--band); }
+.badge-band {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 14px 16px 12px; border-radius: 18px 18px 0 0; background: var(--band); color: var(--band-ink);
+  font-size: 13px; font-weight: 600;
+}
+.badge-role { font-weight: 750; }
+.badge-body { display: flex; flex: 1; flex-direction: column; padding: 18px 16px 18px; }
+.badge-avatar {
+  display: flex; width: 54px; height: 54px; align-items: center; justify-content: center;
+  border-radius: 14px; background: #EEE9F6; color: #4A4263; font-size: 18px; font-weight: 700;
+}
+.badge-name { margin-top: 14px; font-size: 20px; font-weight: 700; line-height: 1.1; letter-spacing: -.01em; }
+.badge-team { margin-top: 3px; font-size: 14px; color: #4A4263; }
+.badge-does { margin-top: auto; padding-top: 14px; font-size: 13.5px; line-height: 1.35; color: #7C7494; }
+@keyframes swing-a { 0% { rotate: 0deg; } 22% { rotate: -5deg; } 48% { rotate: 3deg; } 72% { rotate: -1.2deg; } 100% { rotate: 0deg; } }
+@keyframes swing-b { 0% { rotate: 0deg; } 22% { rotate: -5deg; } 48% { rotate: 3deg; } 72% { rotate: -1.2deg; } 100% { rotate: 0deg; } }
+@media (max-width: 640px) {
+  .badge-rack { gap: 8px; padding-top: 40px; }
+  .badge { width: 31%; min-height: 150px; border-radius: 14px; }
+  .badge:nth-of-type(1) { --ry: 10deg; }
+  .badge:nth-of-type(3) { --ry: -10deg; }
+  .badge[data-active='true'] { --tz: 40px; }
+  .badge-band { padding: 10px 10px 8px; border-radius: 14px 14px 0 0; font-size: 11px; }
+  .badge-band > span:first-child { display: none; }
+  .badge-body { padding: 12px 10px; }
+  .badge-avatar { width: 38px; height: 38px; border-radius: 10px; font-size: 14px; }
+  .badge-name { margin-top: 10px; font-size: 15px; }
+  .badge-team { font-size: 12px; }
+  .badge-does { display: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .landing *, .landing *::before, .landing *::after { animation: none !important; transition: none !important; }
   html { scroll-behavior: auto; }

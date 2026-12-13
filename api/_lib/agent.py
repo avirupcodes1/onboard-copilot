@@ -194,6 +194,9 @@ def n_answer(state: BotState) -> BotState:
             "confidence": state.get("confidence", 0.0),
             "trace": _log(state, f"answer → model error: {exc}"),
         }
+    # gpt-oss (Groq) often cites as 【doc#3】 instead of [doc#3]; normalise so
+    # citation extraction and the UI see one format.
+    answer = re.sub(r"【\s*([^】]+?)\s*】", r"[\1]", answer)
     cited = set(re.findall(r"\[([a-z0-9\-]+#\d+)\]", answer))
     used = [c for c in relevant if c["chunk_id"] in cited] or relevant
     citations = [

@@ -1,9 +1,8 @@
 import { useState, useRef, useEffect } from 'react'
 import ReactMarkdown from 'react-markdown'
-import { Send, Bot, User, ShieldAlert, Sparkles, Route } from 'lucide-react'
+import { ArrowUp } from 'lucide-react'
 import { api } from '../api'
 import CitationChip from './CitationChip'
-import Logo from './Logo'
 
 const SAMPLES = [
   'How do I set up MFA and the VPN?',
@@ -12,39 +11,83 @@ const SAMPLES = [
   'What is the parental leave policy for employees in Germany?',
 ]
 
-function ConfidenceBadge({ value }) {
-  const pct = Math.round(value * 100)
-  const tone = value >= 0.5 ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
-  return <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${tone}`}>confidence {pct}%</span>
-}
-
-function TraceView({ trace }) {
+// The steps the answer went through (rewrite → search → check → answer/ask).
+function HowAnswered({ trace, confidence }) {
   const [open, setOpen] = useState(false)
   if (!trace?.length) return null
   return (
-    <div className="mt-2">
-      <button onClick={() => setOpen((v) => !v)} className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-600">
-        <Route size={12} /> {open ? 'hide' : 'show'} graph trace
+    <div className="mt-3">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="text-[13px] font-medium text-ink-faint underline decoration-doc-deep underline-offset-4 hover:text-ink-soft"
+      >
+        {open ? 'Hide' : 'How this was answered'}
+        {typeof confidence === 'number' && ` · sources matched ${Math.round(confidence * 100)}%`}
       </button>
       {open && (
-        <ol className="mt-1 space-y-0.5 border-l-2 border-slate-200 pl-3 text-[11px] text-slate-500">
-          {trace.map((t, i) => (
-            <li key={i} className="font-mono">{t}</li>
-          ))}
+        <ol className="mt-2 list-decimal space-y-1 pl-5 text-[13px] leading-snug text-ink-soft marker:text-ink-faint">
+          {trace.map((t, i) => <li key={i}>{t}</li>)}
         </ol>
       )}
     </div>
   )
 }
 
-export default function ChatWidget({ onEscalate }) {
+// Swap inline source ids ([doc#3] or 【doc#3】) for superscript numbers that
+// match the numbered source chips under the answer.
+const SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹'
+const sup = (n) => String(n).split('').map((d) => SUP[d]).join('')
+function numberSources(text, citations = []) {
+  const order = citations.map((c) => c.chunk_id)
+  return (text || '')
+    .replace(/[\[【]\s*([a-z0-9-]+#\d+)\s*[\]】]/gi, (_, id) => {
+      const i = order.indexOf(id)
+      return i === -1 ? '' : sup(i + 1)
+    })
+    .replace(/ +([⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g, '$1')
+    // A line holding only source markers adds nothing the chips below don't show.
+    .replace(/^[\s⁰¹²³⁴⁵⁶⁷⁸⁹,.;]+$/gm, '')
+    .trim()
+}
+
+function BotMessage({ m, mentorName }) {
+  if (m.escalated) {
+    return (
+      <div className="max-w-[92%] rounded-2xl bg-handoff-wash px-4 py-3.5 ring-1 ring-handoff/40">
+        <div className="text-[15px] font-semibold text-handoff-ink">Sent to {m.routed_to || mentorName || 'your mentor'}</div>
+        <div className="prose-bot mt-1 text-[15px] leading-relaxed text-handoff-ink/90">
+          <ReactMarkdown>{m.answer}</ReactMarkdown>
+        </div>
+        <HowAnswered trace={m.trace} confidence={m.confidence} />
+      </div>
+    )
+  }
+  return (
+    <div className="max-w-[92%]">
+      <div className={`prose-bot text-[15.5px] leading-relaxed ${m.error ? 'text-ink-soft' : 'text-ink'}`}>
+        <ReactMarkdown>{numberSources(m.answer, m.citations)}</ReactMarkdown>
+      </div>
+      {m.citations?.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {m.citations.map((c, i) => <CitationChip key={c.chunk_id} citation={c} number={i + 1} />)}
+        </div>
+      )}
+      {!m.error && <HowAnswered trace={m.trace} confidence={m.confidence} />}
+    </div>
+  )
+}
+
+export default function ChatWidget({ onEscalate, mentorName }) {
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
-  const endRef = useRef(null)
+  const scrollRef = useRef(null)
 
+  // Keep the newest message in view without scrolling the whole page.
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' })
+    const el = scrollRef.current
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
   }, [messages, busy])
 
   async function ask(question) {
@@ -57,93 +100,60 @@ export default function ChatWidget({ onEscalate }) {
       setMessages((m) => [...m, { role: 'bot', ...res }])
       if (res.escalated) onEscalate?.()
     } catch (e) {
-      setMessages((m) => [...m, { role: 'bot', answer: `⚠️ ${e.message}`, citations: [], error: true }])
+      setMessages((m) => [...m, { role: 'bot', answer: e.message || 'The question couldn’t be sent. Check your connection and try again.', citations: [], error: true }])
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <div className="flex h-[560px] flex-col rounded-xl border border-slate-200 bg-white shadow-sm">
-      <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
-        <Logo className="h-8 w-8 rounded-lg" />
-        <div>
-          <div className="text-sm font-semibold">OnboardBot</div>
-          <div className="text-xs text-slate-400">Grounded answers from company docs — or your mentor when unsure</div>
-        </div>
+    <section className="flex h-[640px] flex-col overflow-hidden rounded-3xl bg-white ring-1 ring-ink/[.07] shadow-[0_30px_60px_-40px_rgba(26,20,48,.35)]">
+      <div className="px-6 pb-4 pt-5">
+        <h2 className="text-[19px] font-bold tracking-[-0.02em]">Ask the handbook</h2>
+        <p className="mt-0.5 text-[14.5px] text-ink-soft">
+          Answers link to the section they came from. If the handbook doesn’t cover it, the question goes to {mentorName || 'your mentor'}.
+        </p>
       </div>
 
-      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+      <div ref={scrollRef} className="flex-1 space-y-6 overflow-y-auto border-t border-doc px-6 py-6" aria-live="polite">
         {messages.length === 0 && (
-          <div className="text-sm text-slate-500">
-            <p className="mb-2 flex items-center gap-1 font-medium text-slate-600">
-              <Sparkles size={14} /> Try asking:
-            </p>
-            <div className="flex flex-wrap gap-2">
+          <div>
+            <p className="text-[14px] font-semibold text-ink-soft">Try one of these</p>
+            <ul className="mt-2 divide-y divide-doc border-y border-doc">
               {SAMPLES.map((s) => (
-                <button
-                  key={s}
-                  onClick={() => ask(s)}
-                  className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-600 hover:border-indigo-300 hover:bg-indigo-50"
-                >
-                  {s}
-                </button>
+                <li key={s}>
+                  <button
+                    onClick={() => ask(s)}
+                    className="w-full py-3 text-left text-[15.5px] text-ink transition hover:text-indigo-700"
+                  >
+                    {s}
+                  </button>
+                </li>
               ))}
-            </div>
+            </ul>
           </div>
         )}
 
         {messages.map((m, i) =>
           m.role === 'user' ? (
             <div key={i} className="flex justify-end">
-              <div className="flex max-w-[80%] items-start gap-2">
-                <div className="rounded-2xl rounded-tr-sm bg-indigo-600 px-3 py-2 text-sm text-white">{m.text}</div>
-                <div className="mt-1 flex h-6 w-6 items-center justify-center rounded-full bg-slate-200 text-slate-500">
-                  <User size={14} />
-                </div>
-              </div>
+              <div className="max-w-[80%] rounded-2xl rounded-br-md bg-indigo-600 px-4 py-2.5 text-[15px] leading-snug text-white">{m.text}</div>
             </div>
           ) : (
-            <div key={i} className="flex justify-start">
-              <div className="flex max-w-[85%] items-start gap-2">
-                <div className={`mt-1 flex h-6 w-6 items-center justify-center rounded-full ${m.escalated ? 'bg-amber-100 text-amber-600' : 'bg-indigo-100 text-indigo-600'}`}>
-                  {m.escalated ? <ShieldAlert size={14} /> : <Bot size={14} />}
-                </div>
-                <div className="rounded-2xl rounded-tl-sm border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800">
-                  <div className="prose-bot">
-                    <ReactMarkdown>{m.answer}</ReactMarkdown>
-                  </div>
-
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    {typeof m.confidence === 'number' && !m.error && <ConfidenceBadge value={m.confidence} />}
-                    {m.escalated && (
-                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-700">
-                        routed to {m.routed_to || 'a mentor'}
-                      </span>
-                    )}
-                  </div>
-
-                  {m.citations?.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {m.citations.map((c) => (
-                        <CitationChip key={c.chunk_id} citation={c} />
-                      ))}
-                    </div>
-                  )}
-
-                  <TraceView trace={m.trace} />
-                </div>
-              </div>
-            </div>
+            <BotMessage key={i} m={m} mentorName={mentorName} />
           ),
         )}
 
         {busy && (
-          <div className="flex items-center gap-2 text-sm text-slate-400">
-            <Bot size={14} /> thinking through the graph…
+          <div className="flex items-center gap-2 text-[14.5px] text-ink-faint">
+            <span className="flex gap-1" aria-hidden="true">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-600" />
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-600 [animation-delay:150ms]" />
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-600 [animation-delay:300ms]" />
+            </span>
+            Searching the handbook…
           </div>
         )}
-        <div ref={endRef} />
       </div>
 
       <form
@@ -151,22 +161,28 @@ export default function ChatWidget({ onEscalate }) {
           e.preventDefault()
           ask(input)
         }}
-        className="flex items-center gap-2 border-t border-slate-100 p-3"
+        className="border-t border-doc p-4"
       >
-        <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Ask about onboarding, policies, tools…"
-          className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-400"
-        />
-        <button
-          type="submit"
-          disabled={busy || !input.trim()}
-          className="flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-40"
-        >
-          <Send size={15} /> Send
-        </button>
+        <div className="flex items-center gap-2 rounded-2xl bg-paper py-1.5 pl-4 pr-1.5 ring-1 ring-doc-deep transition focus-within:bg-white focus-within:ring-2 focus-within:ring-indigo-600/50">
+          <label htmlFor="chat-input" className="sr-only">Your question</label>
+          <input
+            id="chat-input"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Ask about tools, policies or benefits"
+            autoComplete="off"
+            className="min-w-0 flex-1 bg-transparent py-2 text-[15.5px] text-ink outline-none placeholder:text-ink-faint"
+          />
+          <button
+            type="submit"
+            disabled={busy || !input.trim()}
+            aria-label="Ask"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white transition hover:bg-indigo-700 disabled:bg-doc-deep disabled:text-white"
+          >
+            <ArrowUp size={19} aria-hidden="true" />
+          </button>
+        </div>
       </form>
-    </div>
+    </section>
   )
 }

@@ -1,73 +1,73 @@
-import { CheckCircle2, Circle, CircleDashed, Clock, UserCog, Trash2 } from 'lucide-react'
+import { Check, Trash2 } from 'lucide-react'
 import CitationChip from './CitationChip'
 
-const CATEGORY_TONE = {
-  Security: 'bg-red-50 text-red-600',
-  Compliance: 'bg-red-50 text-red-600',
-  Tools: 'bg-blue-50 text-blue-600',
-  Learning: 'bg-purple-50 text-purple-600',
-  People: 'bg-emerald-50 text-emerald-600',
-  Benefits: 'bg-amber-50 text-amber-600',
-}
-
 const NEXT = { pending: 'in-progress', 'in-progress': 'done', done: 'pending' }
-const STATUS_ICON = {
-  done: <CheckCircle2 size={18} className="text-emerald-500" />,
-  'in-progress': <CircleDashed size={18} className="text-indigo-500" />,
-  pending: <Circle size={18} className="text-slate-300" />,
+const NEXT_LABEL = { pending: 'Mark as started', 'in-progress': 'Mark as done', done: 'Mark as not started' }
+const STATUS_TEXT = { pending: 'Not started', 'in-progress': 'Started', done: 'Done' }
+
+// Status circle: empty = not started, half-filled = started, filled with a tick = done.
+function StatusMark({ status }) {
+  if (status === 'done') {
+    return (
+      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-white">
+        <Check size={14} strokeWidth={3} />
+      </span>
+    )
+  }
+  if (status === 'in-progress') {
+    return (
+      <span className="block h-6 w-6 rounded-full border-2 border-indigo-600" style={{ background: 'linear-gradient(90deg, #E20074 50%, transparent 50%)' }} />
+    )
+  }
+  return <span className="block h-6 w-6 rounded-full border-2 border-doc-deep" />
 }
 
-// `onStatusChange(taskId, nextStatus)` — omit to render read-only.
-// `onDelete(taskId)` — optional; shows a remove button (mentor management view).
+// `onStatusChange(taskId, nextStatus)`: omit to render read-only.
+// `onDelete(taskId)`: optional; shows a remove button (mentor view).
 export default function TaskList({ tasks, onStatusChange, onDelete }) {
   if (!tasks?.length) {
-    return <div className="py-8 text-center text-sm text-slate-400">No tasks yet.</div>
+    return <div className="px-5 py-10 text-center text-[15px] text-ink-faint">No tasks yet.</div>
   }
   return (
-    <div className="space-y-2">
-      {tasks.map((t) => (
-        <div key={t.id} className="group rounded-lg border border-slate-100 p-3">
-          <div className="flex items-start gap-2">
+    <ul className="divide-y divide-doc">
+      {tasks.map((t) => {
+        const status = t.status || 'pending'
+        return (
+          <li key={t.id} className="group flex items-start gap-3.5 px-5 py-4">
             <button
               disabled={!onStatusChange}
-              onClick={() => onStatusChange?.(t.id, NEXT[t.status] || 'in-progress')}
-              className="mt-0.5 disabled:cursor-default"
-              title={onStatusChange ? 'Click to change status' : ''}
+              onClick={() => onStatusChange?.(t.id, NEXT[status] || 'in-progress')}
+              aria-label={onStatusChange ? `${NEXT_LABEL[status]}: ${t.title}` : `${STATUS_TEXT[status]}: ${t.title}`}
+              title={onStatusChange ? NEXT_LABEL[status] : STATUS_TEXT[status]}
+              className="mt-0.5 shrink-0 rounded-full transition hover:scale-110 disabled:cursor-default disabled:hover:scale-100"
             >
-              {STATUS_ICON[t.status] || STATUS_ICON.pending}
+              <StatusMark status={status} />
             </button>
-            <div className="flex-1">
-              <div className={`text-sm font-medium ${t.status === 'done' ? 'text-slate-400 line-through' : 'text-slate-800'}`}>
+            <div className="min-w-0 flex-1">
+              <div className={`text-[15.5px] font-semibold leading-snug ${status === 'done' ? 'text-ink-faint line-through decoration-ink-faint/60' : 'text-ink'}`}>
                 {t.title}
               </div>
-              <div className="mt-0.5 text-xs text-slate-500">{t.description}</div>
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${CATEGORY_TONE[t.category] || 'bg-slate-100 text-slate-500'}`}>
-                  {t.category}
-                </span>
-                <span className="flex items-center gap-1 text-[11px] text-slate-400">
-                  <Clock size={11} /> {t.estimated_time}
-                </span>
-                {t.assigned_by_name && (
-                  <span className="flex items-center gap-1 text-[11px] text-slate-400">
-                    <UserCog size={11} /> {t.assigned_by_name}
-                  </span>
-                )}
-                {t.citation && <CitationChip citation={t.citation} />}
+              {status !== 'done' && t.description && (
+                <div className="mt-1 text-[14px] leading-snug text-ink-soft">{t.description}</div>
+              )}
+              <div className="mt-1.5 text-[13px] text-ink-faint">
+                {[t.category, t.estimated_time, t.assigned_by_name && `from ${t.assigned_by_name}`, status === 'in-progress' && 'Started'].filter(Boolean).join(', ')}
               </div>
+              {t.citation && status !== 'done' && <div className="mt-2"><CitationChip citation={t.citation} /></div>}
             </div>
             {onDelete && (
               <button
                 onClick={() => onDelete(t.id)}
+                aria-label={`Remove task: ${t.title}`}
                 title="Remove task"
-                className="mt-0.5 text-slate-200 transition group-hover:text-slate-400 hover:!text-red-500"
+                className="mt-0.5 text-doc-deep transition group-hover:text-ink-faint hover:!text-red-600"
               >
-                <Trash2 size={15} />
+                <Trash2 size={16} />
               </button>
             )}
-          </div>
-        </div>
-      ))}
-    </div>
+          </li>
+        )
+      })}
+    </ul>
   )
 }

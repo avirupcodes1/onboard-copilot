@@ -11,7 +11,7 @@ const MenteeDashboard = lazy(() => import('./dashboards/MenteeDashboard'))
 const MentorDashboard = lazy(() => import('./dashboards/MentorDashboard'))
 const AdminDashboard = lazy(() => import('./dashboards/AdminDashboard'))
 
-const loadingScreen = <div className="p-16 text-center text-sm text-slate-400">Loading…</div>
+const loadingScreen = <div className="landing min-h-screen p-16 text-center text-[15px] text-ink-faint">Loading…</div>
 
 function Shell() {
   const { user, loading } = useAuth()
@@ -34,9 +34,9 @@ function Shell() {
 
   return (
     <Suspense fallback={loadingScreen}>
-      <div className="min-h-screen">
+      <div className="landing min-h-screen">
         <Navbar />
-        <main className="mx-auto max-w-6xl px-4 py-6">
+        <main className="mx-auto max-w-6xl px-5 py-8">
           <Dashboard />
           <BackendStatus />
         </main>

@@ -39,47 +39,87 @@ const FAQS = [
   { q: 'Can I try it first?', a: 'Yes. The demo signs you in as a new hire, mentor or admin with a sample company handbook already loaded.' },
 ]
 
-// Pointer parallax for the 3D scene: writes two CSS variables once per frame.
-// Skipped on touch screens and when the visitor prefers reduced motion.
-function useTilt() {
-  const ref = useRef(null)
+// The handbook scene is one fixed background layer for the whole page. It starts
+// where the hero's right column is, then settles behind the content: it fades
+// back, the pages spread apart and the stack slowly turns as you scroll.
+// Layout is measured only on load/resize; scrolling just writes a few CSS
+// variables once per animation frame, and only transform/opacity change.
+function useBackdrop(spacerRef, headerRef) {
+  const layerRef = useRef(null)
   useEffect(() => {
-    const el = ref.current
-    if (!el || !matchMedia('(pointer: fine)').matches || matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    let frame = 0
-    const set = (tx, ty) => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => {
-        el.style.setProperty('--tx', `${tx}deg`)
-        el.style.setProperty('--ty', `${ty}deg`)
-      })
+    const layer = layerRef.current, spacer = spacerRef.current, header = headerRef.current
+    if (!layer || !spacer || !header) return
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+    const tiltOn = matchMedia('(pointer: fine)').matches && !reduce
+    const clamp = (v) => Math.min(1, Math.max(0, v))
+    const lerp = (a, b, t) => a + (b - a) * t
+    let m = null, frame = 0, px = 0, py = 0
+
+    const measure = () => {
+      const r = spacer.getBoundingClientRect()
+      const vw = innerWidth, vh = innerHeight
+      const cy0 = r.top + scrollY + r.height / 2
+      const cyT = vh * (vw < 1024 ? 0.6 : 0.55)
+      m = {
+        cx0: r.left + r.width / 2, cy0, cyT,
+        cxT: vw >= 1024 ? vw * 0.68 : vw * 0.5,
+        travel: Math.max(0, cy0 - cyT),
+        span: Math.max(1, header.offsetHeight * 0.75),
+        base: vw < 640 ? 0.6 : vw < 1024 ? 0.82 : 1,
+        floor: vw < 1024 ? 0.22 : 0.3,
+        max: Math.max(1, document.documentElement.scrollHeight - vh),
+      }
     }
-    const move = (e) => {
-      const r = el.getBoundingClientRect()
-      set(-((e.clientY - r.top) / r.height - 0.5) * 7, ((e.clientX - r.left) / r.width - 0.5) * 10)
+    const paint = () => {
+      frame = 0
+      if (!m) measure()
+      const y = scrollY
+      const t = clamp((y - m.travel) / m.span)
+      const g = clamp(y / m.max)
+      const cy = y < m.travel ? m.cy0 - y : lerp(m.cy0 - m.travel, m.cyT, t)
+      const st = layer.style
+      st.setProperty('--cx', `${lerp(m.cx0, m.cxT, t).toFixed(1)}px`)
+      st.setProperty('--cy', `${cy.toFixed(1)}px`)
+      st.setProperty('--s', (m.base * (1 + 0.18 * t)).toFixed(3))
+      st.setProperty('--o', (1 - (1 - m.floor) * t).toFixed(3))
+      st.setProperty('--co', clamp(1 - t * 2).toFixed(3))
+      st.setProperty('--gap', `${(13 + 22 * t + (reduce ? 0 : 16 * Math.sin(g * Math.PI))).toFixed(1)}px`)
+      st.setProperty('--rz', `${(-36 + (reduce ? 0 : g * 62)).toFixed(2)}deg`)
+      st.setProperty('--tx', `${(-py * 7 * (1 - t)).toFixed(2)}deg`)
+      st.setProperty('--ty', `${(px * 10 * (1 - t)).toFixed(2)}deg`)
     }
-    const leave = () => set(0, 0)
-    el.addEventListener('pointermove', move)
-    el.addEventListener('pointerleave', leave)
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(paint) }
+    const remeasure = () => { m = null; schedule() }
+    const pointer = (e) => { px = e.clientX / innerWidth - 0.5; py = e.clientY / innerHeight - 0.5; schedule() }
+
+    addEventListener('scroll', schedule, { passive: true })
+    addEventListener('resize', remeasure)
+    if (tiltOn) addEventListener('pointermove', pointer, { passive: true })
+    const ro = new ResizeObserver(remeasure)
+    ro.observe(document.body)
+    document.fonts?.ready.then(remeasure)
+    schedule()
     return () => {
       cancelAnimationFrame(frame)
-      el.removeEventListener('pointermove', move)
-      el.removeEventListener('pointerleave', leave)
+      removeEventListener('scroll', schedule)
+      removeEventListener('resize', remeasure)
+      removeEventListener('pointermove', pointer)
+      ro.disconnect()
     }
-  }, [])
-  return ref
+  }, [spacerRef, headerRef])
+  return layerRef
 }
 
 function HandbookScene({ highlight }) {
   return (
-    <div className="hero-stage" aria-hidden="true">
+    <div className="bg-stage">
       <div className="hero-scene">
         <div className="floor-shadow" />
         <div className="deck">
           {HANDBOOK.map((p, i) => {
             const top = i === HANDBOOK.length - 1
             return (
-              <div key={p.tab} className={`page${top ? ' page-top' : ''}`} style={{ '--z': `${i * 13}px`, '--d': `${i * 90}ms`, '--tab-y': `${p.y}px` }}>
+              <div key={p.tab} className={`page${top ? ' page-top' : ''}`} style={{ '--i': i, '--d': `${i * 90}ms`, '--tab-y': `${p.y}px`, '--pad': `${30 + (HANDBOOK.length - 1 - i) * 16}px` }}>
                 <div className="page-tab">{p.tab}</div>
                 {top && (
                   <>
@@ -128,7 +168,7 @@ function HandbookScene({ highlight }) {
 
 function Block({ x, y, h, tone = '', children }) {
   return (
-    <div className={`block ${tone}`} style={{ left: x, top: y, '--h': `${h}px` }}>
+    <div className={`iso-block ${tone}`} style={{ left: x, top: y, '--h': `${h}px` }}>
       <div className="face front" />
       <div className="face right" />
       <div className="face top">{children}</div>
@@ -207,11 +247,17 @@ function Pricing({ onGetStarted }) {
 }
 
 export default function LandingPage({ onGetStarted }) {
-  const heroRef = useTilt()
+  const spacerRef = useRef(null)
+  const headerRef = useRef(null)
+  const layerRef = useBackdrop(spacerRef, headerRef)
   const [highlight, setHighlight] = useState(false)
 
   return (
     <div className="landing min-h-screen">
+      <div ref={layerRef} className="bg-layer" aria-hidden="true">
+        <HandbookScene highlight={highlight} />
+      </div>
+      <div className="relative z-10">
       <nav className="sticky top-0 z-20 border-b border-doc/70 bg-paper/85 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-3">
           <a href="#top" className="flex items-center gap-2.5">
@@ -230,7 +276,7 @@ export default function LandingPage({ onGetStarted }) {
         </div>
       </nav>
 
-      <header id="top" ref={heroRef} className="overflow-hidden">
+      <header id="top" ref={headerRef}>
         <div className="mx-auto grid max-w-6xl items-center gap-4 px-5 pb-10 pt-14 lg:grid-cols-[1fr_1.05fr] lg:pb-20 lg:pt-20">
           <div className="relative z-10">
             <h1 className="text-[clamp(2.8rem,6.2vw,4.9rem)] font-[720] leading-[0.94] tracking-[-0.04em] text-ink">
@@ -261,11 +307,11 @@ export default function LandingPage({ onGetStarted }) {
               </a>
             </div>
           </div>
-          <HandbookScene highlight={highlight} />
+          <div ref={spacerRef} className="hero-stage" aria-hidden="true" />
         </div>
       </header>
 
-      <section id="how" className="below-fold border-y border-doc bg-white">
+      <section id="how" className="below-fold border-y border-doc bg-white/60">
         <div className="mx-auto grid max-w-6xl items-center gap-10 px-5 py-20 lg:grid-cols-2 lg:py-28">
           <div>
             <h2 className="text-4xl font-[700] leading-[1.02] tracking-[-0.03em] sm:text-5xl">It shows its work.</h2>
@@ -304,7 +350,7 @@ export default function LandingPage({ onGetStarted }) {
         </div>
       </section>
 
-      <section id="pricing" className="below-fold border-y border-doc bg-white">
+      <section id="pricing" className="below-fold border-y border-doc bg-white/60">
         <div className="mx-auto max-w-6xl px-5 py-20 lg:py-28">
           <h2 className="text-4xl font-[700] leading-[1.02] tracking-[-0.03em] sm:text-5xl">Pricing</h2>
           <p className="mb-8 mt-4 text-lg text-ink-soft">Start free. Pay when you onboard more than five people.</p>
@@ -351,6 +397,7 @@ export default function LandingPage({ onGetStarted }) {
           </div>
         </div>
       </footer>
+      </div>
     </div>
   )
 }
