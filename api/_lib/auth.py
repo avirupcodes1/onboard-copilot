@@ -39,8 +39,9 @@ _PW_HASH = _hash(_PASSWORD)
 _BY_EMAIL = {a["email"]: a for a in _ACCOUNTS}
 _BY_ID = {a["id"]: a for a in _ACCOUNTS}
 
-# Accounts added at runtime (e.g. admin adds a new hire). In-memory, reset on
-# cold start — consistent with the rest of the store. Default password123.
+# Accounts added at runtime (e.g. admin adds a new hire). The store saves them
+# with the new hire's profile and registers them here when it loads, so they
+# survive restarts when storage is configured. Default password123.
 _RUNTIME: dict = {}
 
 
