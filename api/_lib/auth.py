@@ -74,6 +74,26 @@ def _unb64(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 
 
+def sign(payload: dict, ttl: int) -> str:
+    """A tamper-proof token for `payload`, valid for `ttl` seconds."""
+    body = _b64(json.dumps({**payload, "exp": int(time.time()) + ttl}, separators=(",", ":")).encode())
+    sig = _b64(hmac.new(SECRET, body.encode(), hashlib.sha256).digest())
+    return f"{body}.{sig}"
+
+
+def verify(token: str) -> Optional[dict]:
+    """The payload of a token from `sign`, or None if it was altered or has expired."""
+    try:
+        body, sig = token.split(".")
+        expected = _b64(hmac.new(SECRET, body.encode(), hashlib.sha256).digest())
+        if not hmac.compare_digest(sig, expected):
+            return None
+        payload = json.loads(_unb64(body))
+        return payload if payload.get("exp", 0) >= time.time() else None
+    except Exception:
+        return None
+
+
 def make_token(user_id: str) -> str:
     payload = {"sub": user_id, "exp": int(time.time()) + TOKEN_TTL}
     body = _b64(json.dumps(payload, separators=(",", ":")).encode())

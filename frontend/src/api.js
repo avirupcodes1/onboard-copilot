@@ -53,7 +53,8 @@ export const api = {
   me: () => req('/auth/me'),
 
   // shared
-  chat: (question) => req('/chat', json({ question })),
+  chat: (question, history = []) => req('/chat', json({ question, history })),
+  chatForward: (token) => req('/chat/forward', json({ token })),
   search: (q, k = 6) => req(`/search?q=${encodeURIComponent(q)}&k=${k}`),
 
   // mentee

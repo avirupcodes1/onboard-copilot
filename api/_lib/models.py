@@ -40,8 +40,15 @@ class Citation(BaseModel):
 
 
 # ─── Chat (OnboardBot) ────────────────────────────────────────────────────────
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., max_length=4000)
+
+
 class ChatRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=1000)
+    # The recent conversation, oldest first; only the last few turns are used.
+    history: List[ChatTurn] = Field(default_factory=list, max_length=20)
     # Context is normally derived from the logged-in user; these are optional overrides.
     role: Optional[str] = None
     team: Optional[str] = None
@@ -57,7 +64,16 @@ class ChatResponse(BaseModel):
     question_id: Optional[str] = None
     routed_to: Optional[str] = None  # mentor name, when escalated
     declined: Optional[str] = None  # off_topic | injection, when the bot turned it away
+    needs_details: bool = False  # the bot asked a question before answering
+    # When the handbook can't answer: the question the bot offers to send to
+    # the mentor, and a signed token that lets the chat send exactly that.
+    forward_question: Optional[str] = None
+    forward_token: Optional[str] = None
     trace: List[str] = Field(default_factory=list)
+
+
+class ForwardRequest(BaseModel):
+    token: str = Field(..., max_length=4000)
 
 
 # ─── Tasks ────────────────────────────────────────────────────────────────────
