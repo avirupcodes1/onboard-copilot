@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Loader2, Sparkles } from 'lucide-react'
 import { api } from '../api'
 import { useSection } from '../sections'
 import TaskBoard from '../components/TaskBoard'
+import { titleProblem, answerProblem } from '../qualityRules'
 import { field, primaryBtn, quietBtn, panel, PageHead, Empty, TaskSegments } from '../components/ui'
 
 // Mentor workspace: Questions (the inbox of questions the handbook couldn't
@@ -15,23 +16,29 @@ function QuestionsPage({ questions, reload }) {
   const [drafts, setDrafts] = useState({})
   const [busy, setBusy] = useState(null)
   const [err, setErr] = useState({})
+  const [suggest, setSuggest] = useState({})
   const open = questions.filter((q) => q.status === 'open')
   const answered = questions.filter((q) => q.status === 'answered')
+  const patch = (setter, id, value) => setter((s) => ({ ...s, [id]: value }))
 
   async function send(q) {
     const answer = (drafts[q.id] || '').trim()
-    if (!answer) {
-      setErr({ ...err, [q.id]: 'Write an answer before sending.' })
+    const problem = answerProblem(answer, q.question)
+    patch(setSuggest, q.id, '')
+    if (problem) {
+      patch(setErr, q.id, problem)
+      document.getElementById(`answer-${q.id}`)?.focus()
       return
     }
     setBusy(q.id)
-    setErr({ ...err, [q.id]: '' })
+    patch(setErr, q.id, '')
     try {
       await api.answerQuestion(q.id, answer)
-      setDrafts({ ...drafts, [q.id]: '' })
+      patch(setDrafts, q.id, '')
       await reload()
     } catch (e) {
-      setErr({ ...err, [q.id]: e.message })
+      patch(setErr, q.id, e.message)
+      if (e.field === 'answer' && e.suggestion) patch(setSuggest, q.id, e.suggestion)
     } finally {
       setBusy(null)
     }
@@ -50,25 +57,65 @@ function QuestionsPage({ questions, reload }) {
 
       {open.length > 0 && (
         <ul className="space-y-4">
-          {open.map((q) => (
-            <li key={q.id} className="rounded-2xl bg-handoff-wash p-5 ring-1 ring-handoff/40 sm:p-6">
-              <div className="text-[14px] font-semibold text-handoff-ink/75">{q.mentee_name || 'A mentee'} asked</div>
-              <div className="mt-1 text-[18px] font-semibold leading-snug text-handoff-ink">{q.question}</div>
-              <label htmlFor={`answer-${q.id}`} className="mt-4 block text-[14.5px] font-semibold text-handoff-ink">Your answer</label>
-              <textarea
-                id={`answer-${q.id}`}
-                value={drafts[q.id] || ''}
-                onChange={(e) => setDrafts({ ...drafts, [q.id]: e.target.value })}
-                rows={3}
-                className={`${field} !bg-white resize-y`}
-              />
-              {err[q.id] && <p role="alert" className="mt-2 text-[14px] text-indigo-800">{err[q.id]}</p>}
-              <button onClick={() => send(q)} disabled={busy === q.id} className={`${primaryBtn} mt-3`}>
-                {busy === q.id && <Loader2 size={17} className="animate-spin" aria-hidden="true" />}
-                {busy === q.id ? 'Sending…' : `Send answer to ${(q.mentee_name || 'mentee').split(' ')[0]}`}
-              </button>
-            </li>
-          ))}
+          {open.map((q) => {
+            const first = (q.mentee_name || 'the new hire').split(' ')[0]
+            return (
+              <li key={q.id} className="rounded-2xl bg-handoff-wash p-5 ring-1 ring-handoff/40 sm:p-6">
+                <div className="text-[14px] font-semibold text-handoff-ink/75">{q.mentee_name || 'A mentee'} asked</div>
+                <div className="mt-1 text-[18px] font-semibold leading-snug text-handoff-ink">{q.question}</div>
+                <label htmlFor={`answer-${q.id}`} className="mt-4 block text-[14.5px] font-semibold text-handoff-ink">Your answer</label>
+                <textarea
+                  id={`answer-${q.id}`}
+                  value={drafts[q.id] || ''}
+                  onChange={(e) => {
+                    patch(setDrafts, q.id, e.target.value)
+                    if (err[q.id]) patch(setErr, q.id, '')
+                  }}
+                  rows={4}
+                  maxLength={2000}
+                  aria-invalid={!!err[q.id]}
+                  aria-describedby={`answer-help-${q.id}`}
+                  className={`${field} !bg-white resize-y ${err[q.id] ? '!border-red-500 focus:!ring-red-500/15' : ''}`}
+                />
+                <div id={`answer-help-${q.id}`} className="mt-1.5 text-[14px]" aria-live="polite">
+                  {err[q.id] ? (
+                    <span className="text-red-700">{err[q.id]}</span>
+                  ) : (
+                    <span className="text-handoff-ink/70">Answer the question directly, in full sentences. {first} sees it exactly as you write it.</span>
+                  )}
+                </div>
+
+                {suggest[q.id] && (
+                  <div className="mt-3 rounded-xl bg-white p-4 ring-1 ring-doc-deep">
+                    <div className="text-[14px] font-semibold text-ink-soft">Suggested wording, using only what you wrote</div>
+                    <p className="mt-1.5 whitespace-pre-line text-[15px] leading-relaxed text-ink">{suggest[q.id]}</p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          patch(setDrafts, q.id, suggest[q.id])
+                          patch(setSuggest, q.id, '')
+                          patch(setErr, q.id, '')
+                          document.getElementById(`answer-${q.id}`)?.focus()
+                        }}
+                        className={`${quietBtn} !py-2 text-[14.5px]`}
+                      >
+                        Use this wording
+                      </button>
+                      <button type="button" onClick={() => patch(setSuggest, q.id, '')} className="px-2 text-[14.5px] font-semibold text-ink-faint hover:text-ink">
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <button onClick={() => send(q)} disabled={busy === q.id} className={`${primaryBtn} mt-4`}>
+                  {busy === q.id && <Loader2 size={17} className="animate-spin" aria-hidden="true" />}
+                  {busy === q.id ? 'Checking your answer…' : `Send answer to ${first}`}
+                </button>
+              </li>
+            )
+          })}
         </ul>
       )}
 
@@ -101,7 +148,17 @@ function MenteePlan({ m, reload }) {
   const [form, setForm] = useState(blank)
   const [busy, setBusy] = useState('')
   const [msg, setMsg] = useState('')
+  const [titleErr, setTitleErr] = useState('')
+  const [suggestion, setSuggestion] = useState('')
+  const [touched, setTouched] = useState(false)
+  const titleRef = useRef(null)
+  const existingTitles = tasks.map((t) => t.title)
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
+  const onTitle = (e) => {
+    setForm({ ...form, title: e.target.value })
+    setSuggestion('')
+    if (touched) setTitleErr(titleProblem(e.target.value, existingTitles) || '')
+  }
 
   async function generate() {
     setBusy('generate')
@@ -119,8 +176,12 @@ function MenteePlan({ m, reload }) {
 
   async function assign(e) {
     e.preventDefault()
-    if (!form.title.trim()) {
-      setMsg('Give the task a title.')
+    setTouched(true)
+    const problem = titleProblem(form.title, existingTitles)
+    setTitleErr(problem || '')
+    setSuggestion('')
+    if (problem) {
+      titleRef.current?.focus()
       return
     }
     setBusy('assign')
@@ -129,13 +190,29 @@ function MenteePlan({ m, reload }) {
       await api.assignTask({ mentee_id: m.id, ...form })
       setForm(blank)
       setAdding(false)
+      setTouched(false)
       setMsg(`Task added to ${first}’s plan.`)
       await reload()
     } catch (e2) {
-      setMsg(e2.message)
+      if (e2.field === 'title') {
+        setTitleErr(e2.message)
+        setSuggestion(e2.suggestion || '')
+        titleRef.current?.focus()
+      } else {
+        setMsg(e2.message)
+      }
     } finally {
       setBusy('')
     }
+  }
+
+  function closeForm() {
+    setAdding(false)
+    setMsg('')
+    setTitleErr('')
+    setSuggestion('')
+    setTouched(false)
+    setForm(blank)
   }
 
   return (
@@ -162,7 +239,37 @@ function MenteePlan({ m, reload }) {
       {adding && (
         <form onSubmit={assign} noValidate className={`${panel} mt-6 p-5`}>
           <div className="grid gap-4 sm:grid-cols-2">
-            <label className="text-[14.5px] font-semibold sm:col-span-2">Task<input value={form.title} onChange={set('title')} placeholder="Pair on your first code review" className={field} /></label>
+            <div className="sm:col-span-2">
+              <label htmlFor="task-title" className="text-[14.5px] font-semibold">Task</label>
+              <input
+                id="task-title"
+                ref={titleRef}
+                value={form.title}
+                onChange={onTitle}
+                onBlur={() => { if (form.title) { setTouched(true); setTitleErr(titleProblem(form.title, existingTitles) || '') } }}
+                placeholder="Pair on your first code review"
+                maxLength={80}
+                aria-invalid={!!titleErr}
+                aria-describedby="task-title-help"
+                className={`${field} ${titleErr ? '!border-red-500 focus:!ring-red-500/15' : ''}`}
+              />
+              <div id="task-title-help" className="mt-1.5 text-[14px]" aria-live="polite">
+                {titleErr ? (
+                  <span className="text-red-700">{titleErr}</span>
+                ) : (
+                  <span className="text-ink-faint">Start with an action, like “Set up”, “Read” or “Shadow”.</span>
+                )}
+                {suggestion && (
+                  <button
+                    type="button"
+                    onClick={() => { setForm({ ...form, title: suggestion }); setTitleErr(''); setSuggestion(''); titleRef.current?.focus() }}
+                    className="ml-2 font-semibold text-indigo-700 underline decoration-indigo-200 underline-offset-4 hover:decoration-indigo-600"
+                  >
+                    Use “{suggestion}”
+                  </button>
+                )}
+              </div>
+            </div>
             <label className="text-[14.5px] font-semibold sm:col-span-2">Details <span className="font-normal text-ink-faint">(optional)</span><input value={form.description} onChange={set('description')} className={field} /></label>
             <label className="text-[14.5px] font-semibold">Type
               <select value={form.category} onChange={set('category')} className={field}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select>
@@ -170,8 +277,11 @@ function MenteePlan({ m, reload }) {
             <label className="text-[14.5px] font-semibold">Time it takes<input value={form.estimated_time} onChange={set('estimated_time')} className={field} /></label>
           </div>
           <div className="mt-5 flex flex-wrap gap-3">
-            <button disabled={!!busy} className={primaryBtn}>{busy === 'assign' && <Loader2 size={17} className="animate-spin" aria-hidden="true" />} Add to {first}’s plan</button>
-            <button type="button" onClick={() => { setAdding(false); setMsg('') }} className={quietBtn}>Cancel</button>
+            <button disabled={!!busy} className={primaryBtn}>
+              {busy === 'assign' && <Loader2 size={17} className="animate-spin" aria-hidden="true" />}
+              {busy === 'assign' ? 'Checking the task…' : `Add to ${first}’s plan`}
+            </button>
+            <button type="button" onClick={closeForm} className={quietBtn}>Cancel</button>
           </div>
         </form>
       )}

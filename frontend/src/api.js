@@ -22,8 +22,17 @@ async function req(path, options = {}) {
     } catch {
       /* ignore */
     }
-    const err = new Error(detail)
+    // detail can be a string, {message, suggestion, field}, or FastAPI's list of field errors.
+    const message =
+      typeof detail === 'string' ? detail
+        : Array.isArray(detail) ? detail.map((d) => d.msg).join('. ')
+        : detail?.message || res.statusText
+    const err = new Error(message)
     err.status = res.status
+    if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+      err.suggestion = detail.suggestion || ''
+      err.field = detail.field || ''
+    }
     throw err
   }
   if (res.status === 204) return null
