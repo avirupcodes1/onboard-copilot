@@ -8,7 +8,7 @@
 
 [**🌐 Live demo →**](https://onboard-copilot.vercel.app)
 
-`Python` · `FastAPI` · `LangChain` · `LangGraph` · `Gemini` · `Hybrid RAG` · `Vercel`
+`Python` · `FastAPI` · `LangChain` · `LangGraph` · `Gemini` · `Groq` · `Hybrid RAG` · `Vercel`
 
 <img src="docs/screenshots/landing.png" alt="OnboardCopilot landing page" width="880" />
 
@@ -26,7 +26,7 @@ escalation.
 
 Built with Python, FastAPI, LangChain + LangGraph, and a real hybrid RAG pipeline.
 Deploys to **Vercel** as a static React frontend plus a Python serverless function.
-Runs end-to-end with **only a Gemini API key**.
+Runs end-to-end with **a single API key**: Gemini or Groq.
 
 > Inspired by [OnboardEase](https://github.com/Octaves0911/onboardease), rebuilt with
 > the AI made real: that project's LangGraph agent isn't in the repo, its "documents"
@@ -138,7 +138,8 @@ Two terminals. Backend first (the frontend proxies `/api` to it).
 ```bash
 python3 -m venv .venv && source .venv/bin/activate   # Python 3.10+ required
 pip install -r requirements.txt
-export GEMINI_API_KEY=AIza...              # required (from aistudio.google.com/apikey)
+export GEMINI_API_KEY=AIza...              # from aistudio.google.com/apikey
+export GROQ_API_KEY=gsk_...                 # optional: Groq answers instead (console.groq.com/keys)
 uvicorn api.index:app --port 8000 --reload
 ```
 
@@ -148,6 +149,13 @@ uvicorn api.index:app --port 8000 --reload
 > day before a `429 RESOURCE_EXHAUSTED` (quota resets daily). For a reliable demo,
 > enable **pay-as-you-go billing** (Gemini flash is very cheap), or set `GEN_MODEL` and
 > `FAST_MODEL` to two *different* models so they draw from separate daily quotas.
+
+> **Using Groq.** Set `GROQ_API_KEY` and the agents run on Groq (`openai/gpt-oss-120b`
+> for answers and plans, `openai/gpt-oss-20b` for rewrite and grading; override with
+> `GROQ_GEN_MODEL` / `GROQ_FAST_MODEL`). `LLM_PROVIDER=gemini|groq` forces one provider;
+> the default `auto` picks Groq whenever its key is set. Groq has no embeddings API, so
+> dense retrieval still uses the Gemini key: with only a Groq key, retrieval is BM25-only.
+> `/api/health` reports the active `llm_provider` and models.
 
 **2. Frontend**
 ```bash
@@ -179,9 +187,10 @@ Python API runs as a serverless function under `/api`.
 2. Leave the framework preset as **Other** — [`vercel.json`](vercel.json) already sets
    the build command, output directory, function timeout, and the `/api/*` rewrite.
 3. Add environment variables (Project → Settings → Environment Variables):
-   - `GEMINI_API_KEY` — **required** (or `GOOGLE_API_KEY`)
-   - optionally `GEN_MODEL`, `FAST_MODEL`, `APP_CONFIDENCE_THRESHOLD`
-   - dense Google embeddings are on by default via the same key; set
+   - `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) and/or `GROQ_API_KEY` — **at least one required**
+   - optionally `LLM_PROVIDER`, `GEN_MODEL`, `FAST_MODEL`, `GROQ_GEN_MODEL`,
+     `GROQ_FAST_MODEL`, `APP_CONFIDENCE_THRESHOLD`
+   - dense Google embeddings are on by default via the Gemini key; set
      `EMBEDDINGS_PROVIDER=none` to force BM25-only retrieval.
 4. Deploy.
 
@@ -189,7 +198,7 @@ Python API runs as a serverless function under `/api`.
 stateless function), no persistent filesystem (the corpus is bundled and indexed
 in-memory at cold start), no heavy ML deps (embeddings go through an HTTP API, so
 `sentence-transformers`/`torch` never enter the bundle), and the 60s function timeout
-(the graph is capped at a few Gemini calls; cheap steps use Flash-Lite).
+(the graph is capped at a few LLM calls, each with a 20s timeout and one retry).
 
 ---
 
@@ -228,7 +237,7 @@ Refusing to hallucinate and routing to a real human, on camera, is the moment ju
 ## Theme coverage
 
 Python ✓ · Generative AI ✓ · Agentic systems (rewrite / grade / answer / escalate
-nodes) ✓ · LLMs (Gemini) ✓ · RAG (hybrid + RRF + corrective grading + escalation) ✓ ·
+nodes) ✓ · LLMs (Gemini or Groq) ✓ · RAG (hybrid + RRF + corrective grading + escalation) ✓ ·
 LangChain (`langchain-google-genai`) ✓ · LangGraph (multi-node graph with a conditional
 edge and a retry cycle) ✓
 
@@ -242,7 +251,7 @@ onboard-copilot/
 │       ├── server.py         # FastAPI routes
 │       ├── agent.py          # LangGraph OnboardBot + plan builder
 │       ├── rag.py            # chunking + hybrid index + RRF
-│       ├── llm.py            # Gemini + embeddings factories
+│       ├── llm.py            # Gemini/Groq LLM + embeddings factories
 │       ├── store.py          # in-memory state + seed loader
 │       ├── models.py         # Pydantic schemas
 │       └── seed/

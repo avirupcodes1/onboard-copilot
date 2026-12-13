@@ -10,6 +10,8 @@ python-multipart>=0.0.9
 langgraph>=0.2
 langchain-core>=0.3
 langchain-google-genai>=2.1
+# Optional second LLM provider: used when GROQ_API_KEY is set (see LLM_PROVIDER).
+langchain-groq>=0.3
 rank-bm25>=0.2.2
 numpy>=1.26
 pypdf>=5.0

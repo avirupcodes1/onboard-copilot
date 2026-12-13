@@ -80,7 +80,10 @@ def health():
         "documents": len(store.documents),
         "chunks": len(store.chunks),
         "dense_embeddings": bool(store.index and store.index.dense_enabled),
-        "gemini_key": llm.has_key(),
+        "llm_provider": llm.provider(),
+        "llm_models": llm.model_names(),
+        "llm_key": llm.has_key(),
+        "gemini_key": llm.has_gemini_key(),
         "confidence_threshold": agent.CONFIDENCE_THRESHOLD,
     }
 
@@ -102,7 +105,7 @@ def me(user: User = Depends(current_user)):
 @app.post("/api/chat", response_model=ChatResponse)
 def chat(req: ChatRequest, user: User = Depends(current_user)):
     if not llm.has_key():
-        raise HTTPException(status_code=503, detail="GEMINI_API_KEY is not set on the server.")
+        raise HTTPException(status_code=503, detail=f"{llm.key_env_name()} is not set on the server.")
     # Identity comes from the session, not the request body (no spoofing).
     result = agent.run_onboardbot(
         question=req.question, role=user.role, team=user.team, employee_id=user.id
@@ -194,7 +197,7 @@ def assign_task(req: AssignTaskRequest, user: User = Depends(require("mentor")))
 @app.post("/api/mentor/generate-tasks")
 def generate_tasks(req: GenerateForMenteeRequest, user: User = Depends(require("mentor"))):
     if not llm.has_key():
-        raise HTTPException(status_code=503, detail="GEMINI_API_KEY is not set on the server.")
+        raise HTTPException(status_code=503, detail=f"{llm.key_env_name()} is not set on the server.")
     store = get_store()
     emp = _guard_mentee(store, user, req.mentee_id)
     role = (req.prompt or emp.get("role") or "new hire")
