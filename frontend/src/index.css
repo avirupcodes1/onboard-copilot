@@ -23,3 +23,142 @@ body {
 .prose-bot ol { margin: 0.4rem 0; padding-left: 1.2rem; list-style: decimal; }
 .prose-bot code { background: #FDECF6; padding: 0.05rem 0.3rem; border-radius: 4px; font-size: 0.85em; }
 .prose-bot strong { font-weight: 600; }
+
+/* ───────────────────────── Landing page ─────────────────────────────────────
+   All 3D here is CSS transforms (perspective + preserve-3d): GPU-composited,
+   zero JS libraries, and only `transform`/`opacity` ever animate.
+   Entrance animations use fill-mode `backwards`, never `both`: a finished
+   animation that keeps holding `opacity` makes Chrome flatten preserve-3d,
+   which drops the lifted handbook section back onto its page.             */
+.landing {
+  font-family: 'Bricolage Grotesque Variable', ui-sans-serif, system-ui, sans-serif;
+  background: #F5F3F9;
+  color: #1A1430;
+}
+.landing :focus-visible { outline: 2px solid #E20074; outline-offset: 3px; border-radius: 6px; }
+.landing .below-fold { content-visibility: auto; contain-intrinsic-size: auto 900px; }
+
+/* Citation chip: the same shape the product puts after every answer. */
+.cite-chip {
+  display: inline-flex; align-items: center; gap: .35em;
+  padding: .18em .6em .22em; border-radius: 999px;
+  border: 1px solid #F5AED5; background: #FDECF6; color: #9E0051;
+  font-size: .9rem; font-weight: 500; letter-spacing: 0; line-height: 1.2;
+  white-space: nowrap; vertical-align: .55em; cursor: default;
+  transition: background-color .2s, border-color .2s, color .2s;
+}
+.cite-chip::before { content: ''; width: .45em; height: .45em; border-radius: 50%; background: #E20074; }
+.cite-chip:hover, .cite-chip:focus-visible, .cite-chip[data-on='true'] { background: #E20074; border-color: #E20074; color: #fff; }
+.cite-chip:hover::before, .cite-chip:focus-visible::before, .cite-chip[data-on='true']::before { background: #fff; }
+
+/* ── Hero: the handbook as a 3D stack ─────────────────────────────────────── */
+.hero-stage { position: relative; height: 560px; perspective: 1600px; perspective-origin: 50% 35%; }
+.hero-scene {
+  position: absolute; inset: 0; transform-style: preserve-3d;
+  transform: rotateX(var(--tx, 0deg)) rotateY(var(--ty, 0deg));
+  transition: transform .7s cubic-bezier(.2,.7,.2,1);
+}
+.floor-shadow {
+  position: absolute; left: 50%; top: 58%; width: 520px; height: 300px; margin: -150px 0 0 -260px;
+  background: radial-gradient(closest-side, rgba(74,66,99,.22), rgba(74,66,99,0));
+  transform: translateZ(-40px);
+}
+.deck {
+  position: absolute; left: 41%; top: 57%; width: 320px; height: 400px; margin: -200px 0 0 -160px;
+  transform-style: preserve-3d; transform: rotateX(58deg) rotateZ(-36deg);
+}
+.page {
+  position: absolute; inset: 0; border-radius: 14px; background: #fff;
+  border: 1px solid #CFC4E3; transform-style: preserve-3d;
+  transform: translateZ(var(--z));
+  animation: page-in .7s cubic-bezier(.2,.8,.2,1) backwards; animation-delay: var(--d);
+}
+.page:not(.page-top) { background: #EEE9F6; }
+.page-tab {
+  position: absolute; left: 100%; top: var(--tab-y); height: 34px; padding: 0 14px 0 30px;
+  display: flex; align-items: center; border-radius: 0 9px 9px 0;
+  background: inherit; border: 1px solid #CFC4E3; border-left: 0;
+  font-size: 14px; font-weight: 650; color: #4A4263; white-space: nowrap;
+}
+.page-top .page-tab { color: #9E0051; }
+.page-body { position: absolute; inset: 22px; }
+.page-lines { position: absolute; left: 22px; right: 22px; top: 214px; }
+.page-line { height: 7px; border-radius: 4px; background: #E4DDF0; margin-bottom: 11px; }
+.page-heading { font-size: 15px; font-weight: 700; color: #1A1430; margin-bottom: 14px; }
+.chunk-hole {
+  position: absolute; left: 22px; right: 22px; top: 80px; height: 112px; border-radius: 10px;
+  border: 1.5px dashed #F080BA; background: rgba(226,0,116,.05);
+}
+.chunk-lift {
+  position: absolute; left: 22px; right: 22px; top: 80px; height: 112px;
+  transform-style: preserve-3d; transform: translateZ(var(--lift-z, 118px));
+  animation: lift-in .9s cubic-bezier(.2,.8,.2,1) .75s backwards;
+  transition: transform .5s cubic-bezier(.2,.8,.2,1);
+}
+.chunk-lift[data-on='true'] { --lift-z: 170px; }
+.chunk {
+  position: absolute; inset: 0; border-radius: 10px; background: #fff; padding: 12px 14px;
+  border: 1.5px solid #E20074; box-shadow: 0 0 0 6px rgba(226,0,116,.10);
+  animation: hover-float 4.5s ease-in-out 1.7s infinite;
+}
+.chunk-id { font-size: 11px; font-weight: 600; color: #C00063; }
+.chunk-text { margin-top: 6px; font-size: 13.5px; line-height: 1.35; font-weight: 500; color: #1A1430; }
+/* The light column between the lifted chunk and the hole it came from. */
+.chunk-beam {
+  position: absolute; left: 0; right: 0; top: 100%; height: var(--lift-z, 118px);
+  transform-origin: top; transform: rotateX(-90deg);
+  background: linear-gradient(rgba(226,0,116,.28), rgba(226,0,116,0));
+}
+.float-card {
+  position: absolute; transform-style: preserve-3d;
+  animation: card-in .7s cubic-bezier(.2,.8,.2,1) backwards;
+}
+.answer-card { top: -5%; right: -22px; width: 285px; transform: translateZ(170px); animation-delay: 1.05s; }
+.handoff-card { bottom: 2%; left: -8px; width: 270px; transform: translateZ(110px); animation-delay: 1.4s; }
+
+@keyframes page-in { from { opacity: 0; transform: translateZ(calc(var(--z) + 220px)); } }
+@keyframes lift-in { from { opacity: 0; transform: translateZ(0); } }
+@keyframes card-in { from { opacity: 0; translate: 0 18px; } }
+@keyframes hover-float { 50% { translate: 0 0 10px; } }
+
+/* ── "Shows its work": isometric blocks along the real chat path ──────────── */
+.iso-stage { position: relative; height: 470px; perspective: 1800px; }
+.iso-plane {
+  position: absolute; left: 50%; top: 50%; width: 480px; height: 480px; margin: -240px 0 0 -240px;
+  transform-style: preserve-3d; transform: rotateX(60deg) rotateZ(-45deg);
+}
+.iso-path { position: absolute; background: #B9AED3; border-radius: 3px; transform: translateZ(1px); }
+.iso-path.hot { background: #F080BA; }
+.iso-path.warm { background: #F5C77E; }
+.block {
+  --h: 24px; --top: #fff; --side: #E4DDF0; --side2: #CFC4E3; --text: #1A1430;
+  position: absolute; width: 92px; height: 92px; transform-style: preserve-3d;
+}
+.block > .face { position: absolute; }
+.block .top {
+  inset: 0; transform: translateZ(var(--h)); background: var(--top); border-radius: 6px;
+  display: flex; align-items: center; justify-content: center; text-align: center;
+  font-size: 15px; font-weight: 700; color: var(--text); line-height: 1.05; padding: 6px;
+  box-shadow: inset 0 0 0 1px rgba(26,20,48,.08);
+}
+.block .front { left: 0; right: 0; bottom: 0; height: var(--h); background: var(--side); transform-origin: bottom; transform: rotateX(-90deg); }
+.block .right { top: 0; bottom: 0; right: 0; width: var(--h); background: var(--side2); transform-origin: right; transform: rotateY(90deg); }
+.block.hot { --top: #E20074; --side: #C00063; --side2: #9E0051; --text: #fff; }
+.block.warm { --top: #F0A030; --side: #D88A1C; --side2: #B87012; --text: #3D2500; }
+
+@media (max-width: 1023px) {
+  .hero-stage { height: 500px; }
+}
+@media (max-width: 640px) {
+  .hero-stage { height: 400px; margin-top: 8px; }
+  .hero-scene { scale: .6; }
+  .deck { left: 50%; top: 60%; }
+  .answer-card { top: -14%; right: -26%; }
+  .handoff-card { bottom: -10%; left: -24%; transform: translateZ(220px); }
+  .iso-stage { height: 300px; }
+  .iso-plane { scale: .66; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .landing *, .landing *::before, .landing *::after { animation: none !important; transition: none !important; }
+  html { scroll-behavior: auto; }
+}
