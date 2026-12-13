@@ -12,7 +12,7 @@ from typing import List, Optional
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import agent, auth, llm, rag
+from . import agent, auth, llm, rag, quality_rules
 from .models import (
     AddEmployeeRequest,
     AnswerQuestionRequest,
@@ -185,9 +185,21 @@ def _guard_mentee(store, mentor: User, mentee_id: str) -> dict:
 @app.post("/api/mentor/assign-task", response_model=Task)
 def assign_task(req: AssignTaskRequest, user: User = Depends(require("mentor"))):
     store = get_store()
-    _guard_mentee(store, user, req.mentee_id)
+    emp = _guard_mentee(store, user, req.mentee_id)
+    title = quality_rules.normalise(req.title)
+    problem = quality_rules.title_problem(title, (t.get("title", "") for t in store.tasks_for(emp["id"])))
+    if problem:
+        raise HTTPException(status_code=422, detail={"message": problem, "field": "title"})
+    if llm.has_key():
+        verdict = agent.check_task_title(title, req.description, emp.get("role"), emp.get("team"))
+        if not verdict["valid"]:
+            raise HTTPException(status_code=422, detail={
+                "message": verdict["reason"] or "That doesn’t read like an onboarding task. Describe something the new hire can do.",
+                "suggestion": verdict["suggestion"],
+                "field": "title",
+            })
     task = store.add_task({
-        "title": req.title, "description": req.description, "category": req.category,
+        "title": title, "description": req.description, "category": req.category,
         "estimated_time": req.estimated_time, "status": "pending",
         "assigned_to": req.mentee_id, "assigned_by": user.id, "assigned_by_name": user.name,
     })
@@ -241,7 +253,19 @@ def answer_question(qid: str, req: AnswerQuestionRequest, user: User = Depends(r
     q = next((x for x in store.questions if x.id == qid), None)
     if not q or q.mentor_id != user.id:
         raise HTTPException(status_code=404, detail="Question not found")
-    store.answer_question(qid, req.answer)
+    answer = (req.answer or "").strip()
+    problem = quality_rules.answer_problem(answer, q.question)
+    if problem:
+        raise HTTPException(status_code=422, detail={"message": problem, "field": "answer"})
+    if llm.has_key():
+        verdict = agent.check_mentor_answer(q.question, answer)
+        if not verdict["valid"]:
+            raise HTTPException(status_code=422, detail={
+                "message": verdict["reason"] or "Make the answer specific to the question and professional in tone.",
+                "suggestion": verdict["suggestion"],
+                "field": "answer",
+            })
+    store.answer_question(qid, answer)
     return q.model_dump()
 
 
