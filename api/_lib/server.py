@@ -14,8 +14,9 @@ from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
-from . import agent, auth, doc_store, llm, rag, quality_rules
+from . import agent, auth, doc_store, kv, llm, rag, quality_rules
 from .models import (
     AddCommentRequest,
     AddEmployeeRequest,
@@ -46,8 +47,16 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(kv.KVError)
+def storage_unavailable(request, exc):
+    # The change wasn't saved, so say so instead of failing with a bare 500.
+    print(f"[storage] {request.method} {request.url.path}: {exc}")
+    return JSONResponse(status_code=503, content={"detail": "Couldn't save that just now. Try again in a minute."})
+
+
 # ─── auth dependencies ────────────────────────────────────────────────────────
 def current_user(authorization: Optional[str] = Header(None)) -> User:
+    get_store()  # loads new hires another copy of the API added, so their tokens resolve
     token = authorization[7:] if authorization and authorization.lower().startswith("bearer ") else None
     user = auth.user_from_token(token)
     if not user:
@@ -91,6 +100,7 @@ def health():
         "documents": len(store.documents),
         "chunks": len(store.chunks),
         "document_storage": "upstash" if store.documents_persist else "memory",
+        "data_storage": "upstash" if kv.enabled() else "memory",
         "dense_embeddings": bool(store.index and store.index.dense_enabled),
         "llm_provider": llm.provider(),
         "llm_models": llm.model_names(),
@@ -102,6 +112,7 @@ def health():
 
 @app.post("/api/auth/login", response_model=LoginResponse)
 def login(req: LoginRequest):
+    get_store()  # same as current_user: new hires may have been added elsewhere
     user = auth.authenticate(req.email, req.password)
     if not user:
         raise HTTPException(status_code=401, detail="Invalid email or password")
@@ -468,9 +479,8 @@ def add_employee(req: AddEmployeeRequest, user: User = Depends(require("admin"))
         "id": emp_id, "name": req.name.strip(), "role": req.role, "team": req.team,
         "mentor_id": req.mentor_id, "initials": initials,
     }
-    store.add_employee(emp)
-    # Register a login so the new hire can sign in (demo password: password123).
-    auth.register_account({
+    # Saved with a login so the new hire can sign in (demo password: password123).
+    store.add_employee(emp, account={
         "id": emp_id, "name": req.name.strip(), "email": req.email, "role": "mentee",
         "team": req.team, "mentor_id": req.mentor_id, "initials": initials,
     })

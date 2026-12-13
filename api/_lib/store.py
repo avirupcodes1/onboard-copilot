@@ -1,15 +1,18 @@
-"""In-memory application state + seed loader.
+"""Application state: handbook, people, tasks, comments, files, questions, gaps.
 
-State lives in a single process-wide object: it persists for a long-running
-server's lifetime (local dev / a warm Vercel instance) and reseeds on each cold
-start. So the demo always has documents, people, tasks, and one escalated
-question; writes (new tasks, answered questions, status changes) persist within
-a warm instance.
+Each copy of the API keeps the state in memory and serves reads from there.
+When Upstash storage is configured (see `kv`), every change is also saved
+there before the request returns:
 
-Handbook documents are the exception: when document storage is configured
-(see `doc_store`), uploads and removals are saved there, every copy of the
-API loads them at start-up, and `sync_documents` reloads them when another
-copy has changed something.
+- handbook uploads and removals through `doc_store`;
+- everything else through `state_store`, one record per change.
+
+Every copy loads both at start-up, and `sync()` (run by `get_store()`, at
+most every SYNC_SECONDS) compares two version counters with storage and
+reloads only what another copy changed. The demo data is written to storage
+once, by the first copy to start against an empty database.
+
+Without storage (local dev), state lives only in memory and resets on restart.
 """
 import json
 import os
@@ -19,13 +22,15 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
-from . import doc_store, rag
+from contextlib import contextmanager
+
+from . import auth, doc_store, kv, rag, state_store as st
 from .models import DocumentMeta, EscalatedQuestion, Gap
 
 _SEED_DIR = os.path.join(os.path.dirname(__file__), "seed")
 _DOCS_DIR = os.path.join(_SEED_DIR, "docs")
-# How often a running copy asks storage whether documents changed elsewhere.
-DOCS_SYNC_SECONDS = float(os.getenv("DOCS_SYNC_SECONDS", "5"))
+# How often a running copy asks storage whether another copy changed anything.
+SYNC_SECONDS = float(os.getenv("STORE_SYNC_SECONDS") or os.getenv("DOCS_SYNC_SECONDS") or "1")
 
 
 def _now() -> str:
@@ -62,10 +67,15 @@ class Store:
         self.documents: Dict[str, dict] = {}
         self.chunks: List[dict] = []
         self.index: Optional[rag.HybridIndex] = None
-        # Version of stored documents this copy has loaded; None = not loaded yet.
+        # Versions of stored documents / app data this copy has loaded; None = not loaded.
         self.docs_version: Optional[int] = None
-        self._docs_checked = 0.0
-        self._docs_lock = threading.Lock()
+        self.state_version: Optional[int] = None
+        self._checked = 0.0
+        self._sync_lock = threading.Lock()
+        self._pending = threading.local()  # changes queued by the current request
+        self._seeding = False
+        self._seed_employees: List[dict] = []
+        self._task_pos: Dict[str, float] = {}  # each task's sort key in storage
         self.employees: List[dict] = []
         self.mentors: List[dict] = []
         self.tasks: List[dict] = []
@@ -86,8 +96,32 @@ class Store:
             with open(people, encoding="utf-8") as fh:
                 data = json.load(fh)
             self.mentors = data.get("mentors", [])
-            self.employees = data.get("employees", [])
+            self._seed_employees = data.get("employees", [])
+            self.employees = list(self._seed_employees)
 
+        # Build the demo data in memory first: it's what a copy serves if
+        # storage is unreachable, and what the first copy writes to storage.
+        self._seeding = True
+        try:
+            self._seed_demo()
+        finally:
+            self._seeding = False
+        if not kv.enabled():
+            return
+        try:
+            if st.claim_seed():
+                try:
+                    self.state_version = st.commit(self._snapshot())
+                    print("[store] wrote the demo data to storage")
+                except kv.KVError:
+                    st.release_seed()
+                    raise
+            else:
+                self._load_state()
+        except kv.KVError as exc:
+            print(f"[store] couldn't reach storage, serving demo data for now: {exc}")
+
+    def _seed_demo(self):
         self.tasks = [dict(t) for t in _SEED_TASKS]
         created = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
         for t in self.tasks:
@@ -150,31 +184,128 @@ class Store:
         index = rag.HybridIndex(flat)
         self.documents, self.chunks, self.index = documents, flat, index
         self.docs_version = version
-        self._docs_checked = time.monotonic()
+        self._checked = time.monotonic()
 
-    def sync_documents(self, force: bool = False) -> None:
-        """Reload documents if another copy of the API changed them.
+    def sync(self, force: bool = False) -> None:
+        """Reload whatever another copy of the API changed.
 
-        Asks storage for one number at most every DOCS_SYNC_SECONDS, and
-        reloads only when it differs from what this copy has loaded.
+        Asks storage for the two version counters at most every SYNC_SECONDS
+        and reloads documents and/or app data only when theirs moved on.
         """
-        if not doc_store.enabled():
+        if not kv.enabled():
             return
-        if not force and time.monotonic() - self._docs_checked < DOCS_SYNC_SECONDS:
+        if not force and time.monotonic() - self._checked < SYNC_SECONDS:
             return
-        if not self._docs_lock.acquire(blocking=force):
+        if not self._sync_lock.acquire(blocking=force):
             return  # another request is already checking
         try:
-            self._docs_checked = time.monotonic()
+            self._checked = time.monotonic()
             try:
-                current = doc_store.version()
-            except doc_store.DocStoreError as exc:
-                print(f"[store] document sync skipped: {exc}")
+                docs_v, state_v = kv.pipeline([["GET", doc_store.VERSION_KEY], ["GET", st.VERSION_KEY]])
+            except kv.KVError as exc:
+                print(f"[store] sync skipped: {exc}")
                 return
-            if force or current != self.docs_version:
+            if force or int(docs_v or 0) != self.docs_version:
                 self._load_documents()
+            if force or int(state_v or 0) != self.state_version:
+                try:
+                    self._load_state()
+                except kv.KVError as exc:
+                    print(f"[store] couldn't reload app data: {exc}")
         finally:
-            self._docs_lock.release()
+            self._sync_lock.release()
+
+    sync_documents = sync  # older name
+
+    # ── app data in storage ───────────────────────────────────────────────────
+    def _snapshot(self) -> List[list]:
+        """Commands that write all current app data (used once, for the demo data)."""
+        self._task_pos = {t["id"]: float(i) for i, t in enumerate(self.tasks)}
+        ops = [st.put(st.TASKS, t["id"], t, self._task_pos[t["id"]]) for t in self.tasks]
+        n = 0
+        for task_id, entries in self.activity.items():
+            for e in entries:
+                ops.append(st.put(st.ACTIVITY, f"{task_id}:{e['id']}", e, n))
+                n += 1
+        ops += [st.put(st.QUESTIONS, q.id, q.model_dump(), _created_pos(q.created_at)) for q in self.questions]
+        ops += [st.put(st.GAPS, g.id, g.model_dump(), _created_pos(g.created_at)) for g in self.gaps]
+        return ops
+
+    def _load_state(self) -> None:
+        """Replace the in-memory app data with what storage holds."""
+        stored, version = st.load()
+        rows = {key: [data for _, data in items] for key, items in stored.items()}
+
+        def by_task(items: List[dict]) -> Dict[str, List[dict]]:
+            out: Dict[str, List[dict]] = {}
+            for item in items:
+                out.setdefault(item["task_id"], []).append(item)
+            return out
+
+        # File bytes are fetched on download; keep any this copy already has.
+        cached = {a["id"]: a["data"] for items in self.attachments.values() for a in items if a.get("data")}
+        attachments = by_task(rows[st.ATTACHMENTS])
+        for items in attachments.values():
+            for a in items:
+                if a["id"] in cached:
+                    a["data"] = cached[a["id"]]
+
+        added = [r for r in rows[st.PEOPLE] if r.get("employee")]
+        for r in added:
+            if r.get("account"):
+                auth.register_account(r["account"])
+
+        self.tasks = rows[st.TASKS]
+        self._task_pos = {t["id"]: pos for pos, t in stored[st.TASKS]}
+        self.comments = by_task(rows[st.COMMENTS])
+        self.activity = by_task(rows[st.ACTIVITY])
+        self.attachments = attachments
+        self.questions = [EscalatedQuestion(**q) for q in reversed(rows[st.QUESTIONS])]  # newest first
+        self.gaps = [Gap(**g) for g in reversed(rows[st.GAPS])]
+        self.employees = list(self._seed_employees) + [r["employee"] for r in added]
+        self.state_version = version
+
+    @contextmanager
+    def _changes(self):
+        """Group the storage writes of one action into a single request."""
+        outer = getattr(self._pending, "ops", None) is None
+        if outer:
+            self._pending.ops = []
+        try:
+            yield
+            if outer and self._pending.ops:
+                self._commit(self._pending.ops)
+        finally:
+            if outer:
+                self._pending.ops = None
+
+    def _queue(self, *commands: list) -> None:
+        if self._seeding or not kv.enabled():
+            return
+        ops = getattr(self._pending, "ops", None)
+        if ops is None:
+            self._commit(list(commands))
+        else:
+            ops.extend(commands)
+
+    def _commit(self, ops: List[list]) -> None:
+        before = self.state_version
+        try:
+            version = st.commit(ops)
+        except kv.KVError:
+            # The change is only in this copy's memory: reload from storage
+            # on the next request so it doesn't look saved. The caller gets a 503.
+            self.state_version = None
+            self._checked = 0.0
+            raise
+        # If nobody else wrote in between, this copy is current; otherwise
+        # leave the old number so the next sync reloads.
+        if before is not None and version == before + 1:
+            self.state_version = version
+
+    @staticmethod
+    def _pos() -> float:
+        return time.time()
 
     # ── people lookups ────────────────────────────────────────────────────────
     def employee_by_id(self, emp_id: str) -> Optional[dict]:
@@ -186,8 +317,12 @@ class Store:
     def mentees_for_mentor(self, mentor_id: str) -> List[dict]:
         return [e for e in self.employees if e.get("mentor_id") == mentor_id]
 
-    def add_employee(self, emp: dict) -> dict:
+    def add_employee(self, emp: dict, account: Optional[dict] = None) -> dict:
+        """Add a new hire, and their login if `account` is given."""
+        self._queue(st.put(st.PEOPLE, emp["id"], {"employee": emp, "account": account}, self._pos()))
         self.employees.append(emp)
+        if account:
+            auth.register_account(account)
         return emp
 
     # ── tasks ─────────────────────────────────────────────────────────────────
@@ -199,27 +334,46 @@ class Store:
 
     def add_task(self, task: dict) -> dict:
         task.setdefault("id", f"task-{uuid.uuid4().hex[:8]}")
-        self.tasks.append(task)
-        self.log(task["id"], task.get("assigned_by"), task.get("assigned_by_name"), "created", "created this task")
+        pos = self._pos()
+        with self._changes():
+            self._queue(st.put(st.TASKS, task["id"], task, pos))
+            self._task_pos[task["id"]] = pos
+            self.tasks.append(task)
+            self.log(task["id"], task.get("assigned_by"), task.get("assigned_by_name"), "created", "created this task")
         return task
 
     def add_tasks(self, tasks: List[dict]) -> List[dict]:
-        return [self.add_task(t) for t in tasks]
+        with self._changes():
+            return [self.add_task(t) for t in tasks]
 
     def update_task_status(self, task_id: str, status: str, actor: Optional[dict] = None) -> Optional[dict]:
         t = self.task_by_id(task_id)
         if not t:
             return None
         before = t.get("status") or "pending"
-        t["status"] = status
-        if before != status:
+        if before == status:
+            return t
+        with self._changes():
+            self._queue(st.put(st.TASKS, task_id, {**t, "status": status}, self._task_pos.get(task_id, self._pos())))
+            t["status"] = status
             self.log(task_id, (actor or {}).get("id"), (actor or {}).get("name"), "status",
                      f"moved this to {STATUS_LABELS.get(status, status)}", frm=before, to=status)
         return t
 
+
     def delete_task(self, task_id: str) -> bool:
         for i, t in enumerate(self.tasks):
             if t.get("id") == task_id:
+                ops = [st.drop(st.TASKS, task_id)]
+                for key, bucket in ((st.COMMENTS, self.comments), (st.ACTIVITY, self.activity),
+                                    (st.ATTACHMENTS, self.attachments)):
+                    fields = [f"{task_id}:{x['id']}" for x in bucket.get(task_id, [])]
+                    if fields:
+                        ops.append(st.drop(key, *fields))
+                files = [a["id"] for a in self.attachments.get(task_id, [])]
+                if files:
+                    ops.append(st.drop(st.FILES, *files))
+                self._queue(*ops)
                 del self.tasks[i]
                 for bucket in (self.comments, self.attachments, self.activity):
                     bucket.pop(task_id, None)
@@ -235,6 +389,7 @@ class Store:
             at: Optional[str] = None, **extra) -> dict:
         entry = {"id": f"act-{uuid.uuid4().hex[:8]}", "task_id": task_id, "kind": kind, "text": text,
                  "actor_id": actor_id, "actor_name": actor_name or "Someone", "at": at or _now(), **extra}
+        self._queue(st.put(st.ACTIVITY, f"{task_id}:{entry['id']}", entry, self._pos()))
         self.activity.setdefault(task_id, []).append(entry)
         return entry
 
@@ -248,19 +403,23 @@ class Store:
         c = {"id": f"c-{uuid.uuid4().hex[:8]}", "task_id": task_id, "body": body, "created_at": _now(),
              "author_id": author["id"], "author_name": author["name"], "author_role": author["role"],
              "mentions": [{"id": m["id"], "name": m["name"]} for m in mentions]}
-        self.comments.setdefault(task_id, []).append(c)
         names = ", ".join(m["name"] for m in mentions)
-        self.log(task_id, author["id"], author["name"], "comment",
-                 f"commented and mentioned {names}" if mentions else "commented",
-                 comment_id=c["id"], mentions=c["mentions"])
+        with self._changes():
+            self._queue(st.put(st.COMMENTS, f"{task_id}:{c['id']}", c, self._pos()))
+            self.comments.setdefault(task_id, []).append(c)
+            self.log(task_id, author["id"], author["name"], "comment",
+                     f"commented and mentioned {names}" if mentions else "commented",
+                     comment_id=c["id"], mentions=c["mentions"])
         return c
 
     def delete_comment(self, task_id: str, comment_id: str, actor: dict) -> bool:
         items = self.comments.get(task_id, [])
         for i, c in enumerate(items):
             if c["id"] == comment_id:
-                del items[i]
-                self.log(task_id, actor["id"], actor["name"], "comment_deleted", "deleted a comment")
+                with self._changes():
+                    self._queue(st.drop(st.COMMENTS, f"{task_id}:{comment_id}"))
+                    del items[i]
+                    self.log(task_id, actor["id"], actor["name"], "comment_deleted", "deleted a comment")
                 return True
         return False
 
@@ -271,19 +430,31 @@ class Store:
         a = {"id": f"f-{uuid.uuid4().hex[:8]}", "task_id": task_id, "name": name, "size": len(data),
              "content_type": content_type, "data": data, "created_at": _now(),
              "uploaded_by": uploader["id"], "uploaded_by_name": uploader["name"]}
-        self.attachments.setdefault(task_id, []).append(a)
-        self.log(task_id, uploader["id"], uploader["name"], "attachment", f"attached {name}", attachment_id=a["id"])
-        return {k: v for k, v in a.items() if k != "data"}
+        meta = {k: v for k, v in a.items() if k != "data"}
+        with self._changes():
+            self._queue(st.put_file(a["id"], data), st.put(st.ATTACHMENTS, f"{task_id}:{a['id']}", meta, self._pos()))
+            self.attachments.setdefault(task_id, []).append(a)
+            self.log(task_id, uploader["id"], uploader["name"], "attachment", f"attached {name}", attachment_id=a["id"])
+        return meta
 
     def attachment(self, task_id: str, attachment_id: str) -> Optional[dict]:
-        return next((a for a in self.attachments.get(task_id, []) if a["id"] == attachment_id), None)
+        """The file with its bytes; fetched from storage the first time this copy needs them."""
+        a = next((a for a in self.attachments.get(task_id, []) if a["id"] == attachment_id), None)
+        if a is not None and a.get("data") is None and kv.enabled():
+            data = st.get_file(attachment_id)
+            if data is None:
+                return None
+            a["data"] = data
+        return a
 
     def delete_attachment(self, task_id: str, attachment_id: str, actor: dict) -> bool:
         items = self.attachments.get(task_id, [])
         for i, a in enumerate(items):
             if a["id"] == attachment_id:
-                del items[i]
-                self.log(task_id, actor["id"], actor["name"], "attachment_removed", f"removed {a['name']}")
+                with self._changes():
+                    self._queue(st.drop(st.ATTACHMENTS, f"{task_id}:{attachment_id}"), st.drop(st.FILES, attachment_id))
+                    del items[i]
+                    self.log(task_id, actor["id"], actor["name"], "attachment_removed", f"removed {a['name']}")
                 return True
         return False
 
@@ -301,8 +472,15 @@ class Store:
             mentee_name=mentee_name, mentor_id=mentor_id, reason=reason, gap_id=gap_id,
             status="open", created_at=_now(),
         )
+        self._queue(st.put(st.QUESTIONS, q.id, q.model_dump(), self._pos()))
         self.questions.insert(0, q)
         return q
+
+    def _save_question(self, q: EscalatedQuestion) -> None:
+        self._queue(st.put(st.QUESTIONS, q.id, q.model_dump(), _created_pos(q.created_at)))
+
+    def _save_gap(self, g: Gap) -> None:
+        self._queue(st.put(st.GAPS, g.id, g.model_dump(), _created_pos(g.created_at)))
 
     def questions_for_mentor(self, mentor_id: str) -> List[EscalatedQuestion]:
         return [q for q in self.questions if q.mentor_id == mentor_id]
@@ -313,11 +491,13 @@ class Store:
     def answer_question(self, qid: str, answer: str) -> Optional[EscalatedQuestion]:
         for q in self.questions:
             if q.id == qid:
-                q.answer = answer
-                q.status = "answered"
-                q.closed_at = _now()
-                if q.gap_id:
-                    self.resolve_gap(q.gap_id)
+                with self._changes():
+                    q.answer = answer
+                    q.status = "answered"
+                    q.closed_at = _now()
+                    self._save_question(q)
+                    if q.gap_id:
+                        self.resolve_gap(q.gap_id)
                 return q
         return None
 
@@ -325,12 +505,15 @@ class Store:
         """Close a question as not relevant. Its gap is dropped too: it isn't missing from the docs."""
         for q in self.questions:
             if q.id == qid:
-                q.status = "dismissed"
-                q.dismiss_reason, q.dismiss_note = reason, note
-                q.closed_by_name, q.closed_at = by_name, _now()
-                for g in self.gaps:
-                    if g.id == q.gap_id:
-                        g.status = "dismissed"
+                with self._changes():
+                    q.status = "dismissed"
+                    q.dismiss_reason, q.dismiss_note = reason, note
+                    q.closed_by_name, q.closed_at = by_name, _now()
+                    self._save_question(q)
+                    for g in self.gaps:
+                        if g.id == q.gap_id:
+                            g.status = "dismissed"
+                            self._save_gap(g)
                 return q
         return None
 
@@ -343,7 +526,7 @@ class Store:
         """Raises doc_store.DocStoreError if storage is configured but the save fails."""
         if doc_store.enabled():
             doc_store.save(doc_id, title, text)
-            with self._docs_lock:
+            with self._sync_lock:
                 self._load_documents()
             if doc_id not in self.documents:  # saved, but the reload failed
                 self._ingest(doc_id, title, text, source="upload")
@@ -359,7 +542,7 @@ class Store:
             return False
         if doc_store.enabled():
             doc_store.remove(doc_id, built_in=self.documents[doc_id]["source"] == "seed")
-            with self._docs_lock:
+            with self._sync_lock:
                 self._load_documents()
             return True
         del self.documents[doc_id]
@@ -379,6 +562,7 @@ class Store:
     def add_gap(self, question: str, reason: str, asked_by, role) -> Gap:
         gap = Gap(id=f"gap-{uuid.uuid4().hex[:8]}", question=question, asked_by=asked_by,
                   role=role, reason=reason, status="routed", created_at=_now())
+        self._save_gap(gap)
         self.gaps.insert(0, gap)
         return gap
 
@@ -386,8 +570,17 @@ class Store:
         for g in self.gaps:
             if g.id == gap_id:
                 g.status = "resolved"
+                self._save_gap(g)
                 return True
         return False
+
+
+def _created_pos(created_at: Optional[str]) -> float:
+    """Sort key for records ordered by when they were created."""
+    try:
+        return datetime.fromisoformat(created_at).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _title_from_markdown(text: str, fallback: str) -> str:
@@ -406,6 +599,6 @@ def get_store() -> Store:
     if _store is None:
         _store = Store()
     else:
-        # Pick up documents another copy of the API added or removed.
-        _store.sync_documents()
+        # Pick up whatever another copy of the API changed.
+        _store.sync()
     return _store
