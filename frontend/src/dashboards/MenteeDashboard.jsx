@@ -3,7 +3,7 @@ import { api } from '../api'
 import { useAuth } from '../auth/AuthContext'
 import { useSection } from '../sections'
 import ChatWidget from '../components/ChatWidget'
-import TaskList from '../components/TaskList'
+import TaskBoard from '../components/TaskBoard'
 import { PageHead, TaskSegments, Empty, panel } from '../components/ui'
 
 // New-hire workspace: Ask the handbook, My tasks, My mentor (tabs in the top bar).
@@ -30,13 +30,13 @@ function TasksPage({ user, data, onStatus }) {
     <>
       <PageHead
         title={`${user.name.split(' ')[0]}’s first weeks`}
-        lede={data ? `${done} of ${tasks.length} tasks done. Click the circle next to a task to mark it started or done.` : 'Loading your onboarding plan…'}
+        lede={data ? `${done} of ${tasks.length} tasks completed. Drag a card to another column, or change its status on the card.` : 'Loading your onboarding plan…'}
       >
         <TaskSegments tasks={tasks} className="mt-6" />
         {tasks.length > 0 && <span className="sr-only">{done} of {tasks.length} onboarding tasks done</span>}
       </PageHead>
       {data && (tasks.length ? (
-        <div className={panel}><TaskList tasks={tasks} onStatusChange={onStatus} /></div>
+        <TaskBoard tasks={tasks} onStatusChange={onStatus} />
       ) : (
         <Empty>No tasks yet. Your mentor will add your first-week plan here.</Empty>
       ))}
