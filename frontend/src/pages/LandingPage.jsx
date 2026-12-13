@@ -1,73 +1,157 @@
-import { useEffect, useState } from 'react'
-import {
-  ArrowRight, Check, Star, ChevronLeft, ChevronRight, Quote,
-  Zap, HeartHandshake, Sparkles, MessageSquare, ClipboardList, Compass,
-} from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Check, ChevronDown } from 'lucide-react'
+import '@fontsource-variable/bricolage-grotesque' // self-hosted; the browser fetches only the subsets it renders
 import Logo from '../components/Logo'
 
-const BENEFITS = [
-  { icon: Zap, tone: 'text-indigo-600 bg-indigo-50', title: 'Instant, trustworthy answers', body: 'New hires get accurate answers from your own handbook in seconds — with the source shown every time, so they can trust what they read.' },
-  { icon: HeartHandshake, tone: 'text-amber-600 bg-amber-50', title: 'No question left behind', body: "If the answer isn't in your docs, it's handed straight to the right mentor. Nothing slips through the cracks." },
-  { icon: MessageSquare, tone: 'text-teal-600 bg-teal-50', title: 'Free up your mentors', body: 'Stop answering the same questions over and over. Your team steps in only when it truly matters.' },
-  { icon: ClipboardList, tone: 'text-purple-600 bg-purple-50', title: 'Onboarding on autopilot', body: 'Personalized task checklists get every new hire productive from day one — no more blank-page first weeks.' },
-  { icon: Compass, tone: 'text-rose-600 bg-rose-50', title: 'See where your docs fall short', body: 'Every unanswered question becomes insight into exactly what your handbook is missing.' },
-  { icon: Sparkles, tone: 'text-blue-600 bg-blue-50', title: 'One home for the whole team', body: 'New hires, mentors, and managers each get a workspace built for exactly what they need to do.' },
+// The five documents the demo ships with (api/_lib/seed/docs), bottom to top.
+const HANDBOOK = [
+  { tab: 'Sales', y: 146 },
+  { tab: 'Engineering', y: 190 },
+  { tab: 'IT security', y: 234 },
+  { tab: 'Handbook', y: 278 },
+  { tab: 'Benefits', y: 322 },
 ]
 
+// A real run of the chat graph (rewrite → retrieve → grade → answer / escalate).
 const STEPS = [
-  { n: '1', title: 'Your new hire asks', body: 'They type a question in plain English — about tools, policies, benefits, anything.' },
-  { n: '2', title: 'They get a clear answer', body: 'Pulled straight from your handbook, with the exact source to back it up.' },
-  { n: '3', title: 'A human steps in when needed', body: "If it's not in your docs, the right mentor gets it and replies — no dead ends." },
+  { title: 'Turns the question into a search', body: '“How many PTO days do I get?” becomes “engineering team PTO policy allowance”.' },
+  { title: 'Searches every handbook section', body: 'Keyword and meaning search run side by side, and the six best sections are kept.' },
+  { title: 'Checks it can back the answer up', body: 'A second pass scores whether those sections really cover the question. Here: 0.90.' },
+  { title: 'Answers with the source, or asks a person', body: 'Covered: a short answer citing the section. Not covered, like leave in Germany: it goes to the new hire’s mentor.' },
 ]
 
-const TESTIMONIALS = [
-  { quote: 'Our new engineers are productive a full week sooner. It paid for itself in the first month.', name: 'Priya Kapoor', role: 'Head of Engineering', initials: 'PK', tone: 'bg-indigo-100 text-indigo-700' },
-  { quote: 'My mentors finally stopped drowning in the same repeated questions. Game changer for our People team.', name: 'Marcus Stone', role: 'People Operations', initials: 'MS', tone: 'bg-teal-100 text-teal-700' },
-  { quote: "It's the first onboarding tool I've seen that admits when it doesn't know — and gets a human on it.", name: 'Sarah Chen', role: 'VP of People', initials: 'SC', tone: 'bg-purple-100 text-purple-700' },
-  { quote: 'Setup took an afternoon. New hires stopped feeling lost, and our ramp time dropped noticeably.', name: 'Alex Morgan', role: 'Chief Operating Officer', initials: 'AM', tone: 'bg-amber-100 text-amber-700' },
+const ROLES = [
+  { role: 'New hires', points: ['Ask about tools, policies and benefits in plain words', 'See the handbook section behind every answer', 'Work through a first-week checklist'] },
+  { role: 'Mentors', points: ['Get only the questions the handbook can’t answer', 'Generate a first-week plan from your own docs', 'Follow each mentee’s progress'] },
+  { role: 'Admins', points: ['Upload handbook docs as Markdown, text or PDF', 'See every question the docs missed', 'Add new hires and pair them with a mentor'] },
 ]
 
-const LOGOS = ['Northwind', 'Acme', 'Lumen', 'Vertex', 'Orbit', 'Meridian']
+const PLANS = [
+  { name: 'Starter', tagline: 'For small teams getting started', monthly: 0, features: ['Up to 5 new hires', 'Answers from 1 handbook', 'Task checklists', 'Community support'], cta: 'Try the demo' },
+  { name: 'Growth', tagline: 'For teams that onboard every month', monthly: 49, features: ['Unlimited new hires', 'Mentor hand-off and routing', 'Task assignment and tracking', 'Handbook gap reports', 'Priority support'], cta: 'Try the demo', highlight: true },
+  { name: 'Enterprise', tagline: 'For organizations with advanced needs', monthly: null, features: ['Everything in Growth', 'Single sign-on and audit logs', 'Custom integrations', 'Dedicated success manager'], cta: 'Contact us' },
+]
 
-function Testimonials() {
-  const [i, setI] = useState(0)
-  const [paused, setPaused] = useState(false)
+const FAQS = [
+  { q: 'How long does setup take?', a: 'Upload your existing handbook and policies and it can answer right away. There is nothing to train.' },
+  { q: 'What happens when it doesn’t know the answer?', a: 'It doesn’t guess. The question goes to the new hire’s mentor, and admins see it in a list of topics the handbook is missing.' },
+  { q: 'Do mentors need to be online all the time?', a: 'No. Most questions are answered from the docs. Mentors only see the few the docs can’t cover, and reply when they can.' },
+  { q: 'Can I try it first?', a: 'Yes. The demo signs you in as a new hire, mentor or admin with a sample company handbook already loaded.' },
+]
+
+// Pointer parallax for the 3D scene: writes two CSS variables once per frame.
+// Skipped on touch screens and when the visitor prefers reduced motion.
+function useTilt() {
+  const ref = useRef(null)
   useEffect(() => {
-    if (paused) return
-    const t = setInterval(() => setI((x) => (x + 1) % TESTIMONIALS.length), 5000)
-    return () => clearInterval(t)
-  }, [paused])
-  const go = (d) => setI((x) => (x + d + TESTIMONIALS.length) % TESTIMONIALS.length)
+    const el = ref.current
+    if (!el || !matchMedia('(pointer: fine)').matches || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    let frame = 0
+    const set = (tx, ty) => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        el.style.setProperty('--tx', `${tx}deg`)
+        el.style.setProperty('--ty', `${ty}deg`)
+      })
+    }
+    const move = (e) => {
+      const r = el.getBoundingClientRect()
+      set(-((e.clientY - r.top) / r.height - 0.5) * 7, ((e.clientX - r.left) / r.width - 0.5) * 10)
+    }
+    const leave = () => set(0, 0)
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerleave', leave)
+    return () => {
+      cancelAnimationFrame(frame)
+      el.removeEventListener('pointermove', move)
+      el.removeEventListener('pointerleave', leave)
+    }
+  }, [])
+  return ref
+}
 
+function HandbookScene({ highlight }) {
   return (
-    <div className="mx-auto max-w-3xl" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
-      <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex transition-transform duration-500 ease-out" style={{ transform: `translateX(-${i * 100}%)` }}>
-          {TESTIMONIALS.map((t) => (
-            <div key={t.name} className="w-full flex-shrink-0 px-8 py-10 text-center sm:px-14">
-              <Quote size={28} className="mx-auto mb-4 text-indigo-200" />
-              <p className="text-lg font-medium text-slate-700 sm:text-xl">“{t.quote}”</p>
-              <div className="mt-6 flex items-center justify-center gap-3">
-                <div className={`flex h-10 w-10 items-center justify-center rounded-full text-sm font-medium ${t.tone}`}>{t.initials}</div>
-                <div className="text-left">
-                  <div className="text-sm font-semibold text-slate-800">{t.name}</div>
-                  <div className="text-xs text-slate-400">{t.role}</div>
-                </div>
+    <div className="hero-stage" aria-hidden="true">
+      <div className="hero-scene">
+        <div className="floor-shadow" />
+        <div className="deck">
+          {HANDBOOK.map((p, i) => {
+            const top = i === HANDBOOK.length - 1
+            return (
+              <div key={p.tab} className={`page${top ? ' page-top' : ''}`} style={{ '--z': `${i * 13}px`, '--d': `${i * 90}ms`, '--tab-y': `${p.y}px` }}>
+                <div className="page-tab">{p.tab}</div>
+                {top && (
+                  <>
+                    <div className="page-body">
+                      <div className="page-heading">Benefits &amp; Time Off</div>
+                    </div>
+                    <div className="chunk-hole" />
+                    <div className="page-lines">
+                      {[92, 100, 76, 88, 60].map((w, k) => <div key={k} className="page-line" style={{ width: `${w}%` }} />)}
+                    </div>
+                    <div className="chunk-lift" data-on={highlight}>
+                      <div className="chunk-beam" />
+                      <div className="chunk">
+                        <div className="chunk-id">Paid Time Off (PTO)</div>
+                        <div className="chunk-text">We set a minimum expectation of 15 days of PTO per year.</div>
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
-        <button onClick={() => go(-1)} aria-label="Previous" className="absolute left-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-400 shadow-sm hover:text-slate-700">
-          <ChevronLeft size={16} />
-        </button>
-        <button onClick={() => go(1)} aria-label="Next" className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-400 shadow-sm hover:text-slate-700">
-          <ChevronRight size={16} />
-        </button>
+
+        <div className="float-card answer-card">
+          <div className="rounded-2xl bg-white p-4 shadow-[0_28px_60px_-24px_rgba(26,20,48,.45)] ring-1 ring-ink/5">
+            <div className="ml-auto w-fit rounded-2xl rounded-br-md bg-indigo-600 px-3 py-1.5 text-sm text-white">How many PTO days do I get?</div>
+            <p className="mt-3 text-[14px] leading-snug text-ink">At least 15 days a year. PTO is flexible, so it doesn’t accrue or carry over.</p>
+            <span className="cite-chip mt-2.5 !align-baseline !text-[12px]" data-on={highlight}>benefits-and-time-off#5</span>
+          </div>
+        </div>
+
+        <div className="float-card handoff-card">
+          <div className="flex gap-3 rounded-2xl bg-handoff-wash p-3.5 shadow-[0_24px_50px_-24px_rgba(110,66,0,.45)] ring-1 ring-handoff/40">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-handoff text-[12px] font-bold text-handoff-ink">SC</div>
+            <div className="text-[13px] leading-snug text-handoff-ink">
+              <div className="font-semibold">Parental leave in Germany?</div>
+              <div className="mt-0.5">Not in the handbook. Sent to Sarah Chen, your mentor.</div>
+            </div>
+          </div>
+        </div>
       </div>
-      <div className="mt-4 flex justify-center gap-2">
-        {TESTIMONIALS.map((_, idx) => (
-          <button key={idx} onClick={() => setI(idx)} aria-label={`Go to slide ${idx + 1}`} className={`h-2 rounded-full transition-all ${idx === i ? 'w-6 bg-indigo-600' : 'w-2 bg-slate-300 hover:bg-slate-400'}`} />
-        ))}
+    </div>
+  )
+}
+
+function Block({ x, y, h, tone = '', children }) {
+  return (
+    <div className={`block ${tone}`} style={{ left: x, top: y, '--h': `${h}px` }}>
+      <div className="face front" />
+      <div className="face right" />
+      <div className="face top">{children}</div>
+    </div>
+  )
+}
+
+function TraceBoard() {
+  return (
+    <div className="iso-stage" aria-hidden="true">
+      <div className="iso-plane">
+        <div className="iso-path" style={{ left: 116, top: 236, width: 28, height: 8 }} />
+        <div className="iso-path" style={{ left: 236, top: 236, width: 28, height: 8 }} />
+        <div className="iso-path hot" style={{ left: 356, top: 236, width: 16, height: 8 }} />
+        <div className="iso-path hot" style={{ left: 364, top: 152, width: 8, height: 92 }} />
+        <div className="iso-path hot" style={{ left: 364, top: 152, width: 20, height: 8 }} />
+        <div className="iso-path warm" style={{ left: 364, top: 244, width: 8, height: 84 }} />
+        <div className="iso-path warm" style={{ left: 364, top: 320, width: 20, height: 8 }} />
+        <Block x={24} y={194} h={16}>Question</Block>
+        <Block x={144} y={194} h={30}>Search handbook</Block>
+        <Block x={264} y={194} h={44}>Check confidence</Block>
+        <Block x={384} y={110} h={66} tone="hot">Answer + source</Block>
+        <Block x={384} y={278} h={34} tone="warm">Ask mentor</Block>
       </div>
     </div>
   )
@@ -75,53 +159,46 @@ function Testimonials() {
 
 function Pricing({ onGetStarted }) {
   const [annual, setAnnual] = useState(true)
-  const plans = [
-    { name: 'Starter', tagline: 'For small teams getting started', monthly: 0, features: ['Up to 5 new hires', 'AI answers from 1 handbook', 'Task checklists', 'Community support'], cta: 'Get started', highlight: false },
-    { name: 'Growth', tagline: 'For growing teams that onboard often', monthly: 49, features: ['Unlimited new hires', 'Mentor hand-off & routing', 'Task assignment & tracking', 'Knowledge-gap insights', 'Priority support'], cta: 'Start free trial', highlight: true },
-    { name: 'Enterprise', tagline: 'For organizations with advanced needs', monthly: null, features: ['Everything in Growth', 'Single sign-on & advanced security', 'Custom integrations', 'Dedicated success manager', 'SLA & onboarding help'], cta: 'Contact sales', highlight: false },
-  ]
   return (
     <div>
-      <div className="mb-8 flex items-center justify-center gap-3 text-sm">
-        <span className={annual ? 'text-slate-400' : 'font-medium text-slate-700'}>Monthly</span>
-        <button onClick={() => setAnnual((v) => !v)} className="relative h-6 w-11 rounded-full bg-indigo-600" aria-label="Toggle billing period">
-          <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${annual ? 'left-[22px]' : 'left-0.5'}`} />
-        </button>
-        <span className={annual ? 'font-medium text-slate-700' : 'text-slate-400'}>
-          Annual <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700">save 20%</span>
-        </span>
+      <div className="mb-10 flex items-center gap-1 rounded-full bg-white p-1 text-sm ring-1 ring-doc-deep w-fit">
+        {[['Monthly', false], ['Yearly, save 20%', true]].map(([label, value]) => (
+          <button
+            key={label}
+            onClick={() => setAnnual(value)}
+            aria-pressed={annual === value}
+            className={`rounded-full px-4 py-1.5 transition-colors ${annual === value ? 'bg-ink text-white' : 'text-ink-soft hover:text-ink'}`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
-      <div className="grid gap-5 md:grid-cols-3">
-        {plans.map((p) => (
-          <div key={p.name} className={`relative rounded-2xl border bg-white p-6 shadow-sm ${p.highlight ? 'border-indigo-300 ring-1 ring-indigo-200' : 'border-slate-200'}`}>
-            {p.highlight && (
-              <span className="absolute -top-3 left-1/2 -translate-x-1/2 rounded-full bg-indigo-600 px-3 py-0.5 text-[11px] font-medium text-white">Most popular</span>
-            )}
-            <div className="text-sm font-semibold text-slate-800">{p.name}</div>
-            <div className="mt-1 text-xs text-slate-400">{p.tagline}</div>
-            <div className="mt-4">
-              {p.monthly === null ? (
-                <div className="text-3xl font-semibold text-slate-900">Custom</div>
-              ) : (
-                <div className="flex items-end gap-1">
-                  <span className="text-3xl font-semibold text-slate-900">${annual ? Math.round(p.monthly * 0.8) : p.monthly}</span>
-                  <span className="pb-1 text-sm text-slate-400">/ mo{p.monthly > 0 && annual ? ', billed yearly' : ''}</span>
-                </div>
+      <div className="grid gap-px overflow-hidden rounded-3xl bg-doc-deep md:grid-cols-3">
+        {PLANS.map((p) => (
+          <div key={p.name} className={`flex flex-col p-7 ${p.highlight ? 'bg-ink text-white' : 'bg-white'}`}>
+            <div className="text-lg font-semibold">{p.name}</div>
+            <div className={`mt-1 text-sm ${p.highlight ? 'text-white/60' : 'text-ink-faint'}`}>{p.tagline}</div>
+            <div className="mt-6 flex items-baseline gap-1.5">
+              <span className="text-5xl font-semibold tracking-tight">
+                {p.monthly === null ? 'Custom' : `$${annual ? Math.round(p.monthly * 0.8) : p.monthly}`}
+              </span>
+              {p.monthly !== null && (
+                <span className={`text-sm ${p.highlight ? 'text-white/60' : 'text-ink-faint'}`}>per month{p.monthly > 0 && annual ? ', billed yearly' : ''}</span>
               )}
             </div>
-            <button
-              onClick={onGetStarted}
-              className={`mt-5 w-full rounded-lg px-4 py-2 text-sm font-medium ${p.highlight ? 'bg-indigo-600 text-white hover:bg-indigo-700' : 'border border-slate-200 text-slate-700 hover:bg-slate-50'}`}
-            >
-              {p.cta}
-            </button>
-            <ul className="mt-5 space-y-2">
+            <ul className="mt-6 flex-1 space-y-2.5">
               {p.features.map((f) => (
-                <li key={f} className="flex items-start gap-2 text-sm text-slate-600">
-                  <Check size={15} className="mt-0.5 shrink-0 text-indigo-500" /> {f}
+                <li key={f} className={`flex items-start gap-2 text-[15px] ${p.highlight ? 'text-white/85' : 'text-ink-soft'}`}>
+                  <Check size={16} className={`mt-1 shrink-0 ${p.highlight ? 'text-indigo-300' : 'text-indigo-600'}`} aria-hidden="true" /> {f}
                 </li>
               ))}
             </ul>
+            <button
+              onClick={onGetStarted}
+              className={`mt-8 rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors ${p.highlight ? 'bg-indigo-600 text-white hover:bg-indigo-500' : 'bg-paper text-ink ring-1 ring-doc-deep hover:bg-doc'}`}
+            >
+              {p.cta}
+            </button>
           </div>
         ))}
       </div>
@@ -129,222 +206,150 @@ function Pricing({ onGetStarted }) {
   )
 }
 
-const FAQS = [
-  { q: 'How long does it take to set up?', a: 'Upload your existing handbook and policies, and OnboardCopilot is ready in minutes. No lengthy configuration.' },
-  { q: 'What happens when it doesn’t know the answer?', a: "Instead of guessing, it routes the question to the right mentor and flags it — so your new hire always gets a real answer." },
-  { q: 'Do our mentors have to be online all the time?', a: 'No. Most questions are answered instantly from your docs. Mentors only get pinged for the handful the docs can’t cover.' },
-  { q: 'Can I try it before buying?', a: 'Yes — start free, no credit card required. Explore every role from the demo in one click.' },
-]
-
-function Faq() {
-  const [open, setOpen] = useState(0)
-  return (
-    <div className="mx-auto max-w-2xl divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white">
-      {FAQS.map((f, i) => (
-        <div key={f.q} className="px-5">
-          <button onClick={() => setOpen(open === i ? -1 : i)} className="flex w-full items-center justify-between py-4 text-left text-sm font-medium text-slate-800">
-            {f.q}
-            <ChevronRight size={16} className={`text-slate-400 transition-transform ${open === i ? 'rotate-90' : ''}`} />
-          </button>
-          {open === i && <p className="pb-4 text-sm text-slate-500">{f.a}</p>}
-        </div>
-      ))}
-    </div>
-  )
-}
-
 export default function LandingPage({ onGetStarted }) {
+  const heroRef = useTilt()
+  const [highlight, setHighlight] = useState(false)
+
   return (
-    <div className="min-h-screen bg-white text-slate-800">
-      {/* Nav */}
-      <nav className="sticky top-0 z-10 border-b border-slate-100 bg-white/80 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
-          <div className="flex items-center gap-2">
+    <div className="landing min-h-screen">
+      <nav className="sticky top-0 z-20 border-b border-doc/70 bg-paper/85 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-3">
+          <a href="#top" className="flex items-center gap-2.5">
             <Logo className="h-8 w-8 rounded-lg" />
-            <span className="text-base font-semibold">OnboardCopilot</span>
+            <span className="text-[17px] font-bold tracking-tight">OnboardCopilot</span>
+          </a>
+          <div className="hidden items-center gap-7 text-[15px] text-ink-soft md:flex">
+            <a href="#how" className="hover:text-ink">How it works</a>
+            <a href="#roles" className="hover:text-ink">Who it’s for</a>
+            <a href="#pricing" className="hover:text-ink">Pricing</a>
           </div>
-          <div className="hidden items-center gap-6 text-sm text-slate-500 sm:flex">
-            <a href="#benefits" className="hover:text-slate-800">Why it works</a>
-            <a href="#how" className="hover:text-slate-800">How it works</a>
-            <a href="#pricing" className="hover:text-slate-800">Pricing</a>
-          </div>
-          <div className="flex items-center gap-2">
-            <button onClick={onGetStarted} className="hidden text-sm font-medium text-slate-600 hover:text-slate-900 sm:block">Sign in</button>
-            <button onClick={onGetStarted} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700">Get started</button>
+          <div className="flex items-center gap-1.5">
+            <button onClick={onGetStarted} className="hidden rounded-xl px-3.5 py-2 text-[15px] font-medium text-ink-soft hover:text-ink sm:block">Sign in</button>
+            <button onClick={onGetStarted} className="rounded-xl bg-indigo-600 px-4 py-2 text-[15px] font-semibold text-white hover:bg-indigo-700">Try the demo</button>
           </div>
         </div>
       </nav>
 
-      {/* Hero */}
-      <section className="relative overflow-hidden bg-gradient-to-b from-indigo-50/70 via-white to-white">
-        <div className="mx-auto grid max-w-6xl items-center gap-10 px-4 py-16 lg:grid-cols-2 lg:py-24">
-          <div>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-white px-3 py-1 text-xs font-medium text-indigo-700">
-              <Sparkles size={12} /> The onboarding assistant that tells the truth
-            </span>
-            <h1 className="mt-4 text-4xl font-semibold leading-tight tracking-tight text-slate-900 sm:text-5xl">
-              Onboarding answers your new hires can <span className="text-indigo-600">actually trust</span>.
+      <header id="top" ref={heroRef} className="overflow-hidden">
+        <div className="mx-auto grid max-w-6xl items-center gap-4 px-5 pb-10 pt-14 lg:grid-cols-[1fr_1.05fr] lg:pb-20 lg:pt-20">
+          <div className="relative z-10">
+            <h1 className="text-[clamp(2.8rem,6.2vw,4.9rem)] font-[720] leading-[0.94] tracking-[-0.04em] text-ink">
+              Every answer comes with its source.
+              <button
+                type="button"
+                className="cite-chip ml-2 !text-[clamp(.8rem,1.4vw,1rem)]"
+                data-on={highlight}
+                onMouseEnter={() => setHighlight(true)}
+                onMouseLeave={() => setHighlight(false)}
+                onFocus={() => setHighlight(true)}
+                onBlur={() => setHighlight(false)}
+                aria-label="Citation: benefits handbook, section 5"
+              >
+                benefits#5
+              </button>
             </h1>
-            <p className="mt-4 max-w-xl text-lg text-slate-500">
-              OnboardCopilot instantly answers new-hire questions from your own handbook — and when it isn't sure,
-              it connects them to the right person. Faster ramp-up, happier new hires, and a lighter load on your team.
+            <p className="mt-7 max-w-[34rem] text-lg leading-relaxed text-ink-soft sm:text-xl">
+              OnboardCopilot answers new-hire questions from your own handbook and shows the exact section it used.
+              When the handbook doesn’t cover something, the question goes to their mentor instead of getting a guess.
             </p>
-            <div className="mt-6 flex flex-wrap items-center gap-3">
-              <button onClick={onGetStarted} className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-indigo-700">
-                Get started free <ArrowRight size={16} />
+            <div className="mt-9 flex flex-wrap gap-3">
+              <button onClick={onGetStarted} className="rounded-xl bg-indigo-600 px-6 py-3.5 text-base font-semibold text-white shadow-[0_10px_30px_-10px_rgba(226,0,116,.7)] transition hover:-translate-y-0.5 hover:bg-indigo-700">
+                Try the demo
               </button>
-              <button onClick={onGetStarted} className="rounded-lg border border-slate-200 px-5 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50">
-                Explore a live demo
-              </button>
-            </div>
-            <div className="mt-5 flex items-center gap-2 text-sm text-slate-400">
-              <div className="flex text-amber-400">{[0, 1, 2, 3, 4].map((s) => <Star key={s} size={14} fill="currentColor" />)}</div>
-              Loved by onboarding teams · no credit card required
+              <a href="#how" className="rounded-xl bg-white px-6 py-3.5 text-base font-semibold text-ink ring-1 ring-doc-deep transition hover:bg-doc/50">
+                See how it answers
+              </a>
             </div>
           </div>
-
-          {/* Product mockup */}
-          <div className="relative">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xl">
-              <div className="mb-3 flex items-center gap-2 border-b border-slate-100 pb-3">
-                <Logo className="h-7 w-7 rounded-lg" />
-                <div className="text-sm font-semibold">OnboardCopilot</div>
-              </div>
-              <div className="flex justify-end">
-                <div className="rounded-2xl rounded-tr-sm bg-indigo-600 px-3 py-2 text-sm text-white">How do I set up my laptop and accounts?</div>
-              </div>
-              <div className="mt-3 rounded-2xl rounded-tl-sm border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
-                Turn on two-factor security for every account, then install the company VPN — it sets itself up on your work laptop automatically.
-                <div className="mt-2">
-                  <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">📄 From: IT Setup Guide</span>
-                </div>
-              </div>
-              <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                <div className="font-medium">“What's the parental leave policy in Germany?”</div>
-                <div className="mt-1 text-amber-700">Not in your handbook — sent to <span className="font-medium">Sarah</span>, your onboarding buddy, for a real answer.</div>
-              </div>
-            </div>
-            <div className="absolute -bottom-4 -right-3 -z-10 h-24 w-40 rounded-2xl bg-indigo-100" />
-          </div>
+          <HandbookScene highlight={highlight} />
         </div>
+      </header>
 
-        {/* Logos */}
-        <div className="mx-auto max-w-5xl px-4 pb-14">
-          <p className="mb-5 text-center text-xs uppercase tracking-widest text-slate-400">Trusted by fast-growing teams</p>
-          <div className="flex flex-wrap items-center justify-center gap-x-10 gap-y-3 text-lg font-semibold text-slate-300">
-            {LOGOS.map((l) => <span key={l}>{l}</span>)}
-          </div>
-        </div>
-      </section>
-
-      {/* Difference band */}
-      <section className="border-y border-slate-100 bg-slate-50">
-        <div className="mx-auto max-w-4xl px-4 py-10 text-center">
-          <p className="text-lg text-slate-600">
-            Most onboarding chatbots will answer <span className="font-medium text-slate-800">anything</span> — even when they're wrong.
-            OnboardCopilot only gives answers it can back up, and <span className="font-medium text-indigo-600">hands off to a real person when it can't</span>.
-          </p>
-        </div>
-      </section>
-
-      {/* Benefits */}
-      <section id="benefits" className="mx-auto max-w-6xl px-4 py-16">
-        <div className="text-center">
-          <h2 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">Everything a great first week needs</h2>
-          <p className="mx-auto mt-2 max-w-2xl text-sm text-slate-500">Give new hires confidence from day one — and give your team their time back.</p>
-        </div>
-        <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {BENEFITS.map((f) => (
-            <div key={f.title} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:shadow-md">
-              <div className={`mb-3 flex h-10 w-10 items-center justify-center rounded-xl ${f.tone}`}><f.icon size={20} /></div>
-              <h3 className="text-base font-semibold text-slate-900">{f.title}</h3>
-              <p className="mt-1.5 text-sm text-slate-500">{f.body}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* How it works */}
-      <section id="how" className="border-y border-slate-100 bg-slate-50">
-        <div className="mx-auto max-w-5xl px-4 py-16">
-          <div className="text-center">
-            <h2 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">How it works</h2>
-            <p className="mx-auto mt-2 max-w-2xl text-sm text-slate-500">Simple for new hires. Effortless for your team.</p>
-          </div>
-          <div className="mt-10 grid gap-6 md:grid-cols-3">
-            {STEPS.map((s) => (
-              <div key={s.n} className="rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm">
-                <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-indigo-600 text-sm font-semibold text-white">{s.n}</div>
-                <h3 className="mt-4 text-base font-semibold text-slate-900">{s.title}</h3>
-                <p className="mt-1.5 text-sm text-slate-500">{s.body}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Testimonials carousel */}
-      <section className="mx-auto max-w-6xl px-4 py-16">
-        <div className="mb-10 text-center">
-          <h2 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">Teams love onboarding this way</h2>
-        </div>
-        <Testimonials />
-      </section>
-
-      {/* Pricing */}
-      <section id="pricing" className="border-y border-slate-100 bg-slate-50">
-        <div className="mx-auto max-w-6xl px-4 py-16">
-          <div className="mb-8 text-center">
-            <h2 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">Simple, transparent pricing</h2>
-            <p className="mx-auto mt-2 max-w-2xl text-sm text-slate-500">Start free. Upgrade when your team grows. Cancel anytime.</p>
-          </div>
-          <Pricing onGetStarted={onGetStarted} />
-        </div>
-      </section>
-
-      {/* FAQ */}
-      <section className="mx-auto max-w-6xl px-4 py-16">
-        <div className="mb-8 text-center">
-          <h2 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">Questions, answered</h2>
-        </div>
-        <Faq />
-      </section>
-
-      {/* Final CTA */}
-      <section className="border-t border-slate-100 bg-gradient-to-b from-white to-indigo-50/60">
-        <div className="mx-auto max-w-3xl px-4 py-16 text-center">
-          <h2 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">Ready to make onboarding effortless?</h2>
-          <p className="mt-2 text-sm text-slate-500">Get your new hires productive faster — starting today.</p>
-          <button onClick={onGetStarted} className="mt-6 inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-6 py-3 text-sm font-medium text-white shadow-sm hover:bg-indigo-700">
-            Get started free <ArrowRight size={16} />
-          </button>
-        </div>
-      </section>
-
-      {/* Footer */}
-      <footer className="border-t border-slate-100 bg-white">
-        <div className="mx-auto grid max-w-6xl gap-6 px-4 py-10 sm:grid-cols-4">
+      <section id="how" className="below-fold border-y border-doc bg-white">
+        <div className="mx-auto grid max-w-6xl items-center gap-10 px-5 py-20 lg:grid-cols-2 lg:py-28">
           <div>
-            <div className="flex items-center gap-2">
-              <Logo className="h-7 w-7 rounded-lg" />
-              <span className="text-sm font-semibold">OnboardCopilot</span>
-            </div>
-            <p className="mt-2 text-xs text-slate-400">Onboarding your new hires will love.</p>
+            <h2 className="text-4xl font-[700] leading-[1.02] tracking-[-0.03em] sm:text-5xl">It shows its work.</h2>
+            <p className="mt-4 max-w-md text-lg text-ink-soft">Every question takes the same path, and the trace under each reply shows what happened at each step.</p>
+            <ol className="mt-10 space-y-7">
+              {STEPS.map((s, i) => (
+                <li key={s.title} className="grid grid-cols-[2rem_1fr] gap-x-3">
+                  <span className="pt-0.5 text-[15px] font-semibold tabular-nums text-indigo-600">{i + 1}</span>
+                  <div>
+                    <div className="text-lg font-semibold leading-snug">{s.title}</div>
+                    <p className="mt-1 max-w-md text-[15px] leading-relaxed text-ink-soft">{s.body}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
           </div>
-          {[
-            { h: 'Product', links: ['Features', 'Pricing', 'Demo'] },
-            { h: 'Company', links: ['About', 'Careers', 'Contact'] },
-            { h: 'Legal', links: ['Privacy', 'Terms', 'Security'] },
-          ].map((c) => (
-            <div key={c.h}>
-              <div className="text-sm font-semibold text-slate-700">{c.h}</div>
-              <ul className="mt-2 space-y-1 text-sm text-slate-400">
-                {c.links.map((l) => <li key={l}><a href="#" className="hover:text-slate-600">{l}</a></li>)}
+          <TraceBoard />
+        </div>
+      </section>
+
+      <section id="roles" className="below-fold mx-auto max-w-6xl px-5 py-20 lg:py-28">
+        <h2 className="max-w-2xl text-4xl font-[700] leading-[1.02] tracking-[-0.03em] sm:text-5xl">Built around the three people in every onboarding.</h2>
+        <div className="mt-14 grid gap-y-10 md:grid-cols-3 md:divide-x md:divide-doc-deep">
+          {ROLES.map((r, i) => (
+            <div key={r.role} className={i === 0 ? 'md:pr-8' : 'md:px-8'}>
+              <h3 className="text-2xl font-semibold tracking-tight">{r.role}</h3>
+              <ul className="mt-5 space-y-3">
+                {r.points.map((p) => (
+                  <li key={p} className="flex gap-2.5 text-[16px] leading-snug text-ink-soft">
+                    <Check size={17} className="mt-0.5 shrink-0 text-indigo-600" aria-hidden="true" /> {p}
+                  </li>
+                ))}
               </ul>
             </div>
           ))}
         </div>
-        <div className="border-t border-slate-100 py-4 text-center text-xs text-slate-400">© 2026 OnboardCopilot. All rights reserved.</div>
+      </section>
+
+      <section id="pricing" className="below-fold border-y border-doc bg-white">
+        <div className="mx-auto max-w-6xl px-5 py-20 lg:py-28">
+          <h2 className="text-4xl font-[700] leading-[1.02] tracking-[-0.03em] sm:text-5xl">Pricing</h2>
+          <p className="mb-8 mt-4 text-lg text-ink-soft">Start free. Pay when you onboard more than five people.</p>
+          <Pricing onGetStarted={onGetStarted} />
+        </div>
+      </section>
+
+      <section className="below-fold mx-auto grid max-w-6xl gap-10 px-5 py-20 lg:grid-cols-[1fr_1.4fr] lg:py-28">
+        <h2 className="text-4xl font-[700] leading-[1.02] tracking-[-0.03em] sm:text-5xl">Questions</h2>
+        <div className="divide-y divide-doc-deep border-y border-doc-deep">
+          {FAQS.map((f, i) => (
+            <details key={f.q} className="group py-5" open={i === 0}>
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-lg font-semibold [&::-webkit-details-marker]:hidden">
+                {f.q}
+                <ChevronDown size={20} className="shrink-0 text-ink-faint transition-transform group-open:rotate-180" aria-hidden="true" />
+              </summary>
+              <p className="mt-3 max-w-xl text-[16px] leading-relaxed text-ink-soft">{f.a}</p>
+            </details>
+          ))}
+        </div>
+      </section>
+
+      <section className="below-fold bg-ink text-white">
+        <div className="mx-auto flex max-w-6xl flex-col items-start gap-8 px-5 py-20 md:flex-row md:items-end md:justify-between">
+          <div>
+            <h2 className="max-w-xl text-4xl font-[700] leading-[1.02] tracking-[-0.03em] sm:text-5xl">Ask it something your handbook covers. Then something it doesn’t.</h2>
+            <p className="mt-4 max-w-lg text-lg text-white/65">Sign in as a new hire, mentor or admin. A sample company handbook is already loaded.</p>
+          </div>
+          <button onClick={onGetStarted} className="shrink-0 rounded-xl bg-indigo-600 px-7 py-4 text-base font-semibold text-white transition hover:-translate-y-0.5 hover:bg-indigo-500">
+            Try the demo
+          </button>
+        </div>
+      </section>
+
+      <footer className="bg-ink text-white/55">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 border-t border-white/10 px-5 py-8 text-sm">
+          <div className="flex items-center gap-2.5">
+            <Logo className="h-7 w-7 rounded-lg" />
+            <span className="font-semibold text-white">OnboardCopilot</span>
+          </div>
+          <div className="flex gap-6">
+            <a href="https://github.com/avirupcodes1/onboard-copilot" className="hover:text-white">Source on GitHub</a>
+            <span>© 2026 OnboardCopilot</span>
+          </div>
+        </div>
       </footer>
     </div>
   )
