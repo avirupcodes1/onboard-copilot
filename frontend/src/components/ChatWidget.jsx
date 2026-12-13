@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown'
 import { ArrowUp, Loader2 } from 'lucide-react'
 import { api } from '../api'
 import CitationChip from './CitationChip'
+import { ChatThinking } from './HandbookLoader'
 
 const SAMPLES = [
   'How do I set up MFA and the VPN?',
@@ -221,16 +222,7 @@ export default function ChatWidget({ onEscalate, mentorName, heading = true, cla
           ),
         )}
 
-        {busy && (
-          <div className="flex items-center gap-2 text-[14.5px] text-ink-faint">
-            <span className="flex gap-1" aria-hidden="true">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-600" />
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-600 [animation-delay:150ms]" />
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-600 [animation-delay:300ms]" />
-            </span>
-            Searching the handbook…
-          </div>
-        )}
+        {busy && <ChatThinking />}
       </div>
 
       <form

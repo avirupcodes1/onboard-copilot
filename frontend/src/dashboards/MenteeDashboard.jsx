@@ -6,6 +6,7 @@ import { dismissLabel } from '../qualityRules'
 import ChatWidget from '../components/ChatWidget'
 import TaskBoard from '../components/TaskBoard'
 import { PageHead, TaskSegments, Empty, panel } from '../components/ui'
+import HandbookLoader from '../components/HandbookLoader'
 
 // New-hire workspace: Ask the handbook, My tasks, My mentor (tabs in the top bar).
 // Every page stays mounted and only the active one is shown, so the chat
@@ -31,11 +32,12 @@ function TasksPage({ user, data, onStatus }) {
     <>
       <PageHead
         title={`${user.name.split(' ')[0]}’s first weeks`}
-        lede={data ? `${done} of ${tasks.length} tasks completed. Drag a card to another column, or open a task to comment, attach files and see its history.` : 'Loading your onboarding plan…'}
+        lede={data ? `${done} of ${tasks.length} tasks completed. Drag a card to another column, or open a task to comment, attach files and see its history.` : 'Your onboarding plan, task by task.'}
       >
         <TaskSegments tasks={tasks} className="mt-6" />
         {tasks.length > 0 && <span className="sr-only">{done} of {tasks.length} onboarding tasks done</span>}
       </PageHead>
+      {!data && <HandbookLoader label="Loading your first-week plan" />}
       {data && (tasks.length ? (
         <TaskBoard tasks={tasks} onStatusChange={onStatus} />
       ) : (
@@ -48,7 +50,7 @@ function TasksPage({ user, data, onStatus }) {
 function MentorPage({ data }) {
   const mentor = data?.mentor
   const questions = data?.questions ?? []
-  if (!data) return null
+  if (!data) return <><PageHead title="My mentor" /><HandbookLoader label="Finding your mentor" /></>
   if (!mentor) return <><PageHead title="My mentor" /><Empty>You don’t have a mentor yet. Your admin will pair you with one.</Empty></>
   const first = mentor.name.split(' ')[0]
   const waiting = questions.filter((q) => q.status === 'open').length

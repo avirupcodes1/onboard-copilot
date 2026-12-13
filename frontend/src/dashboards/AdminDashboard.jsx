@@ -5,6 +5,7 @@ import { dismissLabel } from '../qualityRules'
 import { useSection } from '../sections'
 import { field, primaryBtn, quietBtn, panel, PageHead, Empty } from '../components/ui'
 import { useConfirm } from '../components/ConfirmDialog'
+import HandbookLoader from '../components/HandbookLoader'
 
 // Admin workspace: one page per area, picked from the top bar's tabs.
 
@@ -407,7 +408,7 @@ export default function AdminDashboard() {
   useEffect(() => { load() }, [])
 
   if (error && !data) return <Empty>{error} Refresh the page to try again.</Empty>
-  if (!data) return <div className="py-16 text-center text-[15px] text-ink-faint">Loading…</div>
+  if (!data) return <HandbookLoader label="Opening the admin workspace" />
   const Page = PAGES[active] || People
   return <Page data={data} reload={load} />
 }

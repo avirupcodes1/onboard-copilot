@@ -4,6 +4,7 @@ import { api } from '../api'
 import { useSection, TASKS_CHANGED } from '../sections'
 import TaskBoard from '../components/TaskBoard'
 import { useConfirm } from '../components/ConfirmDialog'
+import HandbookLoader from '../components/HandbookLoader'
 import { titleProblem, answerProblem, reasonProblem, DISMISS_REASONS, dismissLabel } from '../qualityRules'
 import { field, primaryBtn, quietBtn, panel, PageHead, Empty, TaskSegments } from '../components/ui'
 
@@ -461,7 +462,7 @@ export default function MentorDashboard() {
   }, [load])
 
   if (error && !data) return <Empty>{error} Refresh the page to try again.</Empty>
-  if (!data) return <div className="py-16 text-center text-[15px] text-ink-faint">Loading…</div>
+  if (!data) return <HandbookLoader label="Gathering your new hires" />
   return active === 'mentees'
     ? <MenteesPage mentees={data.mentees} reload={load} />
     : <QuestionsPage questions={data.questions} reload={load} />
