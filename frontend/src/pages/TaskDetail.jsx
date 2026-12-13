@@ -8,6 +8,7 @@ import { useAuth } from '../auth/AuthContext'
 import { announceTaskChange, taskHome } from '../sections'
 import CitationChip from '../components/CitationChip'
 import { useConfirm } from '../components/ConfirmDialog'
+import HandbookLoader from '../components/HandbookLoader'
 import { panel, primaryBtn, quietBtn } from '../components/ui'
 
 // One task: a compact header (status, people, next step), the description, a
@@ -346,7 +347,7 @@ export default function TaskDetail({ id }) {
       </div>
     )
   }
-  if (!detail) return <div className="py-16 text-center text-[15px] text-ink-faint">Loading task…</div>
+  if (!detail) return <HandbookLoader label="Opening the task" />
 
   const { task, assignee, people, comments, attachments } = detail
   const status = task.status || 'pending'
