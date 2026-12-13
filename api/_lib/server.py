@@ -9,11 +9,15 @@ import os
 import uuid
 from typing import List, Optional
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+import re
+from urllib.parse import quote
+
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import agent, auth, llm, rag, quality_rules
 from .models import (
+    AddCommentRequest,
     AddEmployeeRequest,
     AnswerQuestionRequest,
     AssignTaskRequest,
@@ -56,6 +60,12 @@ def require(*roles):
             raise HTTPException(status_code=403, detail="Forbidden for role '%s'" % user.role)
         return user
     return dep
+
+
+def _with_counts(store, tasks: List[dict]) -> List[dict]:
+    """Tasks for a board, with how many comments and files each one has."""
+    return [{**t, "comment_count": len(store.comments.get(t["id"], [])),
+             "attachment_count": len(store.attachments.get(t["id"], []))} for t in tasks]
 
 
 def _mentee_view(store, emp: dict) -> dict:
@@ -143,7 +153,7 @@ def my_overview(user: User = Depends(require("mentee"))):
     store = get_store()
     mentor = store.mentor_by_id(user.mentor_id) if user.mentor_id else None
     return {
-        "tasks": store.tasks_for(user.id),
+        "tasks": _with_counts(store, store.tasks_for(user.id)),
         "progress": store.task_progress(user.id),
         "mentor": mentor,
         "questions": [q.model_dump() for q in store.questions_for_mentee(user.id)],
@@ -156,7 +166,7 @@ def update_my_task(task_id: str, req: UpdateTaskStatusRequest, user: User = Depe
     task = next((t for t in store.tasks if t.get("id") == task_id), None)
     if not task or task.get("assigned_to") != user.id:
         raise HTTPException(status_code=404, detail="Task not found")
-    store.update_task_status(task_id, req.status)
+    store.update_task_status(task_id, req.status, user.model_dump())
     return task
 
 
@@ -167,7 +177,7 @@ def mentor_overview(user: User = Depends(require("mentor"))):
     mentees = []
     for e in store.mentees_for_mentor(user.id):
         mv = _mentee_view(store, e)
-        mv["tasks"] = store.tasks_for(e["id"])  # full list so the mentor can manage them
+        mv["tasks"] = _with_counts(store, store.tasks_for(e["id"]))  # full list so the mentor can manage them
         mentees.append(mv)
     return {
         "mentees": mentees,
@@ -236,7 +246,7 @@ def _guard_mentor_task(store, mentor: User, task_id: str) -> dict:
 def mentor_update_task(task_id: str, req: UpdateTaskStatusRequest, user: User = Depends(require("mentor"))):
     store = get_store()
     _guard_mentor_task(store, user, task_id)
-    return store.update_task_status(task_id, req.status)
+    return store.update_task_status(task_id, req.status, user.model_dump())
 
 
 @app.delete("/api/mentor/tasks/{task_id}")
@@ -245,6 +255,144 @@ def mentor_delete_task(task_id: str, user: User = Depends(require("mentor"))):
     _guard_mentor_task(store, user, task_id)
     store.delete_task(task_id)
     return {"deleted": task_id}
+
+
+# ─── task details: comments, mentions, attachments, history ───────────────────
+# Shared by every role. A task is visible to the new hire it's assigned to,
+# that new hire's mentor, and admins; anyone else gets a 404.
+ATTACH_MAX_BYTES = 4 * 1024 * 1024  # Vercel caps request bodies at 4.5 MB
+ATTACH_MAX_PER_TASK = 10
+ATTACH_TYPES = {
+    ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".txt", ".md", ".csv",
+    ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".zip",
+}
+ROLE_LABEL = {"mentee": "New hire", "mentor": "Mentor", "admin": "Admin"}
+
+
+def _task_for(store, user: User, task_id: str) -> dict:
+    task = store.task_by_id(task_id)
+    if task:
+        if user.role == "admin" or (user.role == "mentee" and task.get("assigned_to") == user.id):
+            return task
+        emp = store.employee_by_id(task.get("assigned_to") or "")
+        if user.role == "mentor" and emp and emp.get("mentor_id") == user.id:
+            return task
+    raise HTTPException(status_code=404, detail="Task not found")
+
+
+def _task_people(store, task: dict) -> List[dict]:
+    """Everyone who can see the task, so everyone who can be mentioned on it."""
+    emp = store.employee_by_id(task.get("assigned_to") or "") or {}
+    ids = {emp.get("id"), emp.get("mentor_id")}
+    people = [u for u in auth.all_users() if u["id"] in ids or u["role"] == "admin"]
+    order = {"mentee": 0, "mentor": 1, "admin": 2}
+    return [
+        {"id": u["id"], "name": u["name"], "role": u["role"], "role_label": ROLE_LABEL.get(u["role"], u["role"]),
+         "initials": u.get("initials") or "".join(p[:1] for p in u["name"].split()[:2]).upper()}
+        for u in sorted(people, key=lambda u: order.get(u["role"], 9))
+    ]
+
+
+def _task_detail(store, task: dict) -> dict:
+    emp = store.employee_by_id(task.get("assigned_to") or "") or {}
+    return {
+        "task": task,
+        "assignee": {"id": emp.get("id"), "name": emp.get("name"), "role": emp.get("role"), "team": emp.get("team")},
+        "people": _task_people(store, task),
+        "comments": store.comments_for(task["id"]),
+        "attachments": store.attachments_for(task["id"]),
+        "activity": store.activity_for(task["id"]),
+    }
+
+
+@app.get("/api/tasks/{task_id}")
+def task_detail(task_id: str, user: User = Depends(current_user)):
+    store = get_store()
+    return _task_detail(store, _task_for(store, user, task_id))
+
+
+@app.post("/api/tasks/{task_id}/status")
+def task_set_status(task_id: str, req: UpdateTaskStatusRequest, user: User = Depends(current_user)):
+    store = get_store()
+    task = _task_for(store, user, task_id)
+    store.update_task_status(task["id"], req.status, user.model_dump())
+    return _task_detail(store, task)
+
+
+@app.post("/api/tasks/{task_id}/comments")
+def task_add_comment(task_id: str, req: AddCommentRequest, user: User = Depends(current_user)):
+    store = get_store()
+    task = _task_for(store, user, task_id)
+    body = req.body.strip()
+    if not body:
+        raise HTTPException(status_code=422, detail={"message": "Write a comment before posting.", "field": "body"})
+    # Keep only mentions of people on this task whose @Name is still in the text.
+    people = {p["id"]: p for p in _task_people(store, task)}
+    mentions = [people[i] for i in dict.fromkeys(req.mentions) if i in people and f"@{people[i]['name']}" in body]
+    store.add_comment(task["id"], user.model_dump(), body, mentions)
+    return _task_detail(store, task)
+
+
+@app.delete("/api/tasks/{task_id}/comments/{comment_id}")
+def task_delete_comment(task_id: str, comment_id: str, user: User = Depends(current_user)):
+    store = get_store()
+    task = _task_for(store, user, task_id)
+    c = next((c for c in store.comments_for(task["id"]) if c["id"] == comment_id), None)
+    if not c:
+        raise HTTPException(status_code=404, detail="Comment not found")
+    if c["author_id"] != user.id:
+        raise HTTPException(status_code=403, detail="You can only delete your own comments.")
+    store.delete_comment(task["id"], comment_id, user.model_dump())
+    return _task_detail(store, task)
+
+
+@app.post("/api/tasks/{task_id}/attachments")
+async def task_add_attachment(task_id: str, file: UploadFile = File(...), user: User = Depends(current_user)):
+    store = get_store()
+    task = _task_for(store, user, task_id)
+    name = re.sub(r"[\x00-\x1f/\\]", "", os.path.basename(file.filename or "")).strip()[:120] or "file"
+    ext = os.path.splitext(name)[1].lower()
+    if ext not in ATTACH_TYPES:
+        raise HTTPException(status_code=422, detail={
+            "message": "That file type can’t be attached. Use a PDF, image, Office file, text, CSV or ZIP.", "field": "file"})
+    if len(store.attachments_for(task["id"])) >= ATTACH_MAX_PER_TASK:
+        raise HTTPException(status_code=422, detail={
+            "message": f"A task can hold up to {ATTACH_MAX_PER_TASK} files. Remove one first.", "field": "file"})
+    data = await file.read(ATTACH_MAX_BYTES + 1)
+    if len(data) > ATTACH_MAX_BYTES:
+        raise HTTPException(status_code=413, detail={"message": "Files can be up to 4 MB.", "field": "file"})
+    if not data:
+        raise HTTPException(status_code=422, detail={"message": "That file is empty.", "field": "file"})
+    store.add_attachment(task["id"], user.model_dump(), name, file.content_type or "application/octet-stream", data)
+    return _task_detail(store, task)
+
+
+@app.get("/api/tasks/{task_id}/attachments/{attachment_id}")
+def task_download_attachment(task_id: str, attachment_id: str, user: User = Depends(current_user)):
+    store = get_store()
+    task = _task_for(store, user, task_id)
+    a = store.attachment(task["id"], attachment_id)
+    if not a:
+        raise HTTPException(status_code=404, detail="File not found")
+    # Always a download, never rendered inline, so an uploaded file can't run as a page.
+    return Response(content=a["data"], media_type="application/octet-stream", headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(a['name'])}",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store",
+    })
+
+
+@app.delete("/api/tasks/{task_id}/attachments/{attachment_id}")
+def task_delete_attachment(task_id: str, attachment_id: str, user: User = Depends(current_user)):
+    store = get_store()
+    task = _task_for(store, user, task_id)
+    a = store.attachment(task["id"], attachment_id)
+    if not a:
+        raise HTTPException(status_code=404, detail="File not found")
+    if a["uploaded_by"] != user.id and user.role == "mentee":
+        raise HTTPException(status_code=403, detail="Only the person who attached it or a mentor can remove this file.")
+    store.delete_attachment(task["id"], attachment_id, user.model_dump())
+    return _task_detail(store, task)
 
 
 @app.post("/api/mentor/questions/{qid}/answer")

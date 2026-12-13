@@ -68,6 +68,31 @@ export const api = {
   mentorSetTaskStatus: (id, status) => req(`/mentor/tasks/${id}/status`, json({ status })),
   mentorDeleteTask: (id) => req(`/mentor/tasks/${id}`, { method: 'DELETE' }),
 
+  // task details (any role that can see the task)
+  task: (id) => req(`/tasks/${id}`),
+  taskSetStatus: (id, status) => req(`/tasks/${id}/status`, json({ status })),
+  taskComment: (id, body, mentions) => req(`/tasks/${id}/comments`, json({ body, mentions })),
+  taskDeleteComment: (id, cid) => req(`/tasks/${id}/comments/${cid}`, { method: 'DELETE' }),
+  taskAttach: (id, file) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return req(`/tasks/${id}/attachments`, { method: 'POST', body: fd })
+  },
+  taskDeleteAttachment: (id, aid) => req(`/tasks/${id}/attachments/${aid}`, { method: 'DELETE' }),
+  // Downloads need the bearer token, so fetch the file and save it from a blob URL.
+  taskDownload: async (id, attachment) => {
+    const res = await fetch(`${BASE}/tasks/${id}/attachments/${attachment.id}`, {
+      headers: TOKEN ? { Authorization: `Bearer ${TOKEN}` } : {},
+    })
+    if (!res.ok) throw new Error(res.status === 404 ? 'That file is no longer available.' : 'Download failed.')
+    const url = URL.createObjectURL(await res.blob())
+    const a = Object.assign(document.createElement('a'), { href: url, download: attachment.name })
+    document.body.append(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  },
+
   // admin
   adminOverview: () => req('/admin/overview'),
   addEmployee: (payload) => req('/admin/employees', json(payload)),

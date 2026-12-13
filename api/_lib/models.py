@@ -4,7 +4,7 @@ The contract between the FastAPI layer, the LangGraph agents, and the React
 frontend. Auth is stateless (signed tokens), so no server-side session store is
 needed — important on Vercel's serverless runtime.
 """
-from typing import List, Optional
+from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
@@ -81,8 +81,16 @@ class AssignTaskRequest(BaseModel):
     estimated_time: str = "30 min"
 
 
+TaskStatus = Literal["pending", "in-progress", "done"]
+
+
 class UpdateTaskStatusRequest(BaseModel):
-    status: str
+    status: TaskStatus
+
+
+class AddCommentRequest(BaseModel):
+    body: str = Field(..., max_length=2000)
+    mentions: List[str] = []  # user ids picked from the task's people list
 
 
 class GenerateForMenteeRequest(BaseModel):

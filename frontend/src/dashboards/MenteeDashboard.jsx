@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
 import { useAuth } from '../auth/AuthContext'
-import { useSection } from '../sections'
+import { useSection, TASKS_CHANGED } from '../sections'
 import ChatWidget from '../components/ChatWidget'
 import TaskBoard from '../components/TaskBoard'
 import { PageHead, TaskSegments, Empty, panel } from '../components/ui'
@@ -30,7 +30,7 @@ function TasksPage({ user, data, onStatus }) {
     <>
       <PageHead
         title={`${user.name.split(' ')[0]}’s first weeks`}
-        lede={data ? `${done} of ${tasks.length} tasks completed. Drag a card to another column, or change its status on the card.` : 'Loading your onboarding plan…'}
+        lede={data ? `${done} of ${tasks.length} tasks completed. Drag a card to another column, or open a task to comment, attach files and see its history.` : 'Loading your onboarding plan…'}
       >
         <TaskSegments tasks={tasks} className="mt-6" />
         {tasks.length > 0 && <span className="sr-only">{done} of {tasks.length} onboarding tasks done</span>}
@@ -108,6 +108,8 @@ export default function MenteeDashboard() {
   }, [])
   useEffect(() => {
     load()
+    addEventListener(TASKS_CHANGED, load)
+    return () => removeEventListener(TASKS_CHANGED, load)
   }, [load])
 
   async function changeStatus(id, status) {

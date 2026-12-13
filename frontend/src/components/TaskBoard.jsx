@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Trash2 } from 'lucide-react'
+import { MessageSquare, Paperclip, Trash2 } from 'lucide-react'
+import { taskHref } from '../sections'
 import CitationChip from './CitationChip'
 
 // Kanban board for onboarding tasks: To do, In progress, Completed.
@@ -31,7 +32,13 @@ function Card({ task, onMove, onDelete, dragging, setDragging }) {
       } ${dragging === task.id ? 'rotate-1 opacity-50' : ''}`}
     >
       <div className="flex items-start gap-2">
-        <div className={`min-w-0 flex-1 text-[15px] font-semibold leading-snug ${done ? 'text-ink-faint' : 'text-ink'}`}>{task.title}</div>
+        <a
+          href={taskHref(task.id)}
+          draggable={false}
+          className={`min-w-0 flex-1 rounded text-[15px] font-semibold leading-snug underline-offset-4 hover:text-indigo-700 hover:underline ${done ? 'text-ink-faint' : 'text-ink'}`}
+        >
+          {task.title}
+        </a>
         {onDelete && (
           <button
             onClick={() => onDelete(task.id)}
@@ -47,8 +54,20 @@ function Card({ task, onMove, onDelete, dragging, setDragging }) {
       {task.citation && !done && <div className="mt-2.5"><CitationChip citation={task.citation} /></div>}
 
       <div className="mt-3 flex items-center justify-between gap-2">
-        <span className="min-w-0 truncate text-[13px] text-ink-faint">
-          {[task.category, task.estimated_time].filter(Boolean).join(', ')}
+        <span className="flex min-w-0 items-center gap-2.5 text-[13px] text-ink-faint">
+          <span className="truncate">{[task.category, task.estimated_time].filter(Boolean).join(', ')}</span>
+          {task.comment_count > 0 && (
+            <span className="inline-flex shrink-0 items-center gap-1" title={`${task.comment_count} ${task.comment_count === 1 ? 'comment' : 'comments'}`}>
+              <MessageSquare size={13} aria-hidden="true" />{task.comment_count}
+              <span className="sr-only">{task.comment_count === 1 ? 'comment' : 'comments'}</span>
+            </span>
+          )}
+          {task.attachment_count > 0 && (
+            <span className="inline-flex shrink-0 items-center gap-1" title={`${task.attachment_count} ${task.attachment_count === 1 ? 'file' : 'files'}`}>
+              <Paperclip size={13} aria-hidden="true" />{task.attachment_count}
+              <span className="sr-only">{task.attachment_count === 1 ? 'file' : 'files'}</span>
+            </span>
+          )}
         </span>
         {onMove ? (
           <select
