@@ -262,7 +262,11 @@ class Store:
         self.attachments = attachments
         self.questions = [EscalatedQuestion(**q) for q in reversed(rows[st.QUESTIONS])]  # newest first
         self.gaps = [Gap(**g) for g in reversed(rows[st.GAPS])]
-        self.employees = list(self._seed_employees) + [r["employee"] for r in added]
+        # A saved row with a seeded new hire's id is an admin's edit of them.
+        saved = {r["employee"]["id"]: r["employee"] for r in added}
+        seed_ids = {e["id"] for e in self._seed_employees}
+        self.employees = ([saved.get(e["id"], e) for e in self._seed_employees]
+                          + [r["employee"] for r in added if r["employee"]["id"] not in seed_ids])
         self.state_version = version
 
     @contextmanager
@@ -323,6 +327,26 @@ class Store:
         self.employees.append(emp)
         if account:
             auth.register_account(account)
+        return emp
+
+    def update_employee(self, emp_id: str, changes: dict, account: dict) -> Optional[dict]:
+        """Change a new hire's details and login. Their open questions follow a new mentor."""
+        i = next((n for n, e in enumerate(self.employees) if e["id"] == emp_id), None)
+        if i is None:
+            return None
+        before = self.employees[i]
+        emp = {**before, **changes}
+        with self._changes():
+            self._queue(st.put(st.PEOPLE, emp_id, {"employee": emp, "account": account}, self._pos()))
+            for q in self.questions_for_mentee(emp_id):
+                moved = q.status == "open" and q.mentor_id != emp["mentor_id"]
+                if moved or q.mentee_name != emp["name"]:
+                    q.mentee_name = emp["name"]
+                    if moved:
+                        q.mentor_id = emp["mentor_id"]
+                    self._save_question(q)
+        self.employees[i] = emp  # a new dict, so the seed data stays untouched
+        auth.register_account(account)
         return emp
 
     # ── tasks ─────────────────────────────────────────────────────────────────
