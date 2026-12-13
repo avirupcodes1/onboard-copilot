@@ -3,7 +3,7 @@ import { Loader2, Sparkles } from 'lucide-react'
 import { api } from '../api'
 import { useSection, TASKS_CHANGED } from '../sections'
 import TaskBoard from '../components/TaskBoard'
-import { titleProblem, answerProblem } from '../qualityRules'
+import { titleProblem, answerProblem, reasonProblem, DISMISS_REASONS, dismissLabel } from '../qualityRules'
 import { field, primaryBtn, quietBtn, panel, PageHead, Empty, TaskSegments } from '../components/ui'
 
 // Mentor workspace: Questions (the inbox of questions the handbook couldn't
@@ -12,13 +12,93 @@ import { field, primaryBtn, quietBtn, panel, PageHead, Empty, TaskSegments } fro
 const CATEGORIES = ['Learning', 'Tools', 'Security', 'Compliance', 'People', 'Benefits', 'General']
 
 // ─── Questions ────────────────────────────────────────────────────────────────
+// Close a question that isn't a real work question. The new hire sees the
+// reason and the note, so the note starts from a template the mentor can edit.
+function DismissForm({ q, first, onCancel, onDone }) {
+  const [reason, setReason] = useState(DISMISS_REASONS[0].key)
+  const [note, setNote] = useState(DISMISS_REASONS[0].template)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const isTemplate = DISMISS_REASONS.some((r) => r.template === note)
+
+  function pick(key) {
+    setReason(key)
+    // Swap the note only while it is still an untouched template.
+    if (isTemplate || !note.trim()) setNote(DISMISS_REASONS.find((r) => r.key === key).template)
+    setError('')
+  }
+
+  async function submit(e) {
+    e.preventDefault()
+    const problem = reasonProblem(note)
+    if (problem) {
+      setError(problem)
+      document.getElementById(`dismiss-note-${q.id}`)?.focus()
+      return
+    }
+    setBusy(true)
+    try {
+      await api.dismissQuestion(q.id, reason, note.trim())
+      onDone()
+    } catch (err) {
+      setError(err.message)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="mt-4 rounded-xl bg-white p-4 ring-1 ring-doc-deep sm:p-5">
+      <fieldset>
+        <legend className="text-[15px] font-bold text-ink">Why isn’t this a question to answer?</legend>
+        <div className="mt-2.5 flex flex-wrap gap-2" role="radiogroup">
+          {DISMISS_REASONS.map((r) => (
+            <button
+              key={r.key}
+              type="button"
+              role="radio"
+              aria-checked={reason === r.key}
+              onClick={() => pick(r.key)}
+              className={`rounded-full px-3.5 py-1.5 text-[14px] font-semibold ring-1 transition ${
+                reason === r.key ? 'bg-ink text-white ring-ink' : 'bg-white text-ink-soft ring-doc-deep hover:text-ink hover:ring-ink-faint'
+              }`}
+            >
+              {r.label}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+      <label htmlFor={`dismiss-note-${q.id}`} className="mt-4 block text-[14.5px] font-semibold text-ink">Note to {first}</label>
+      <textarea
+        id={`dismiss-note-${q.id}`}
+        value={note}
+        onChange={(e) => { setNote(e.target.value); if (error) setError('') }}
+        rows={3}
+        maxLength={500}
+        aria-invalid={!!error}
+        aria-describedby={`dismiss-help-${q.id}`}
+        className={`${field} resize-y ${error ? '!border-red-500' : ''}`}
+      />
+      <p id={`dismiss-help-${q.id}`} className="mt-1.5 text-[14px]" aria-live="polite">
+        {error ? <span className="text-red-700">{error}</span> : <span className="text-ink-faint">{first} sees this note and the reason. It isn’t logged as a gap in the handbook.</span>}
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button disabled={busy} className="inline-flex items-center justify-center gap-2 rounded-xl bg-ink px-4 py-2.5 text-[15px] font-semibold text-white transition hover:bg-ink-soft disabled:opacity-60">
+          {busy && <Loader2 size={17} className="animate-spin" aria-hidden="true" />} Close as not relevant
+        </button>
+        <button type="button" onClick={onCancel} className={quietBtn}>Cancel</button>
+      </div>
+    </form>
+  )
+}
+
 function QuestionsPage({ questions, reload }) {
   const [drafts, setDrafts] = useState({})
   const [busy, setBusy] = useState(null)
   const [err, setErr] = useState({})
   const [suggest, setSuggest] = useState({})
   const open = questions.filter((q) => q.status === 'open')
-  const answered = questions.filter((q) => q.status === 'answered')
+  const closed = questions.filter((q) => q.status !== 'open')
+  const [dismissing, setDismissing] = useState(null)
   const patch = (setter, id, value) => setter((s) => ({ ...s, [id]: value }))
 
   async function send(q) {
@@ -113,21 +193,40 @@ function QuestionsPage({ questions, reload }) {
                   {busy === q.id && <Loader2 size={17} className="animate-spin" aria-hidden="true" />}
                   {busy === q.id ? 'Checking your answer…' : `Send answer to ${first}`}
                 </button>
+                {dismissing !== q.id && (
+                  <button
+                    type="button"
+                    onClick={() => setDismissing(q.id)}
+                    className="ml-1 mt-4 rounded-lg px-3 py-2.5 text-[15px] font-semibold text-handoff-ink/80 underline decoration-handoff/50 underline-offset-4 hover:text-handoff-ink"
+                  >
+                    Mark as not relevant
+                  </button>
+                )}
+                {dismissing === q.id && (
+                  <DismissForm q={q} first={first} onCancel={() => setDismissing(null)} onDone={() => { setDismissing(null); reload() }} />
+                )}
               </li>
             )
           })}
         </ul>
       )}
 
-      {answered.length > 0 && (
+      {closed.length > 0 && (
         <section className={open.length ? 'mt-12' : ''}>
-          <h2 className="mb-3 text-[19px] font-bold tracking-[-0.02em]">Answered <span className="text-ink-faint">{answered.length}</span></h2>
+          <h2 className="mb-3 text-[19px] font-bold tracking-[-0.02em]">Closed <span className="text-ink-faint">{closed.length}</span></h2>
           <ul className={`${panel} divide-y divide-doc`}>
-            {answered.map((q) => (
+            {closed.map((q) => (
               <li key={q.id} className="px-5 py-4">
-                <div className="text-[15.5px] font-semibold leading-snug">{q.question}</div>
-                <div className="mt-0.5 text-[14px] text-ink-faint">Asked by {q.mentee_name || 'a mentee'}</div>
-                {q.answer && <p className="mt-2.5 rounded-xl bg-paper px-4 py-3 text-[14.5px] leading-snug text-ink-soft">{q.answer}</p>}
+                <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+                  <div className="text-[15.5px] font-semibold leading-snug">{q.question}</div>
+                  <span className="shrink-0 text-[14px] font-semibold text-ink-faint">{q.status === 'dismissed' ? 'Not relevant' : 'Answered'}</span>
+                </div>
+                <div className="mt-0.5 text-[14px] text-ink-faint">
+                  Asked by {q.mentee_name || 'a mentee'}{q.status === 'dismissed' ? `. ${dismissLabel(q.dismiss_reason)}` : ''}
+                </div>
+                {(q.answer || q.dismiss_note) && (
+                  <p className="mt-2.5 rounded-xl bg-paper px-4 py-3 text-[14.5px] leading-snug text-ink-soft">{q.answer || q.dismiss_note}</p>
+                )}
               </li>
             ))}
           </ul>

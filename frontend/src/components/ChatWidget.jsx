@@ -52,6 +52,14 @@ function numberSources(text, citations = []) {
 }
 
 function BotMessage({ m, mentorName }) {
+  if (m.declined) {
+    return (
+      <div className="max-w-[92%] rounded-2xl bg-paper px-4 py-3.5 ring-1 ring-doc-deep">
+        <div className="text-[15px] font-semibold text-ink">{m.declined === 'injection' ? 'I can’t do that' : 'Outside what I can help with'}</div>
+        <p className="mt-1 text-[15px] leading-relaxed text-ink-soft">{m.answer}</p>
+      </div>
+    )
+  }
   if (m.escalated) {
     return (
       <div className="max-w-[92%] rounded-2xl bg-handoff-wash px-4 py-3.5 ring-1 ring-handoff/40">

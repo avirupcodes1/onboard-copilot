@@ -79,3 +79,18 @@ def answer_problem(answer: str, question: str = "") -> Optional[str]:
     if question and normalise(question).lower().rstrip("?") == flat.lower().rstrip("?"):
         return "Your answer repeats the question. Write what the new hire should know or do."
     return None
+
+
+def reason_problem(note: str) -> Optional[str]:
+    """The note a mentor writes when closing a question as not relevant; the new hire reads it."""
+    flat = normalise(note)
+    if not flat:
+        return "Tell the new hire why in a sentence."
+    if len(flat) < 15 or len(re.findall(r"[A-Za-z]{2,}", flat)) < 3:
+        return "Give a short reason in a full sentence, so the new hire knows what to do instead."
+    letters = re.sub(r"[^A-Za-z]", "", flat)
+    if len(letters) > 12 and letters.isupper():
+        return "Avoid writing the reason in capital letters."
+    if any(w.lower() in _BLOCKED for w in re.findall(r"[A-Za-z']+", flat)):
+        return "Keep the reason professional. The new hire will read it as written."
+    return None
