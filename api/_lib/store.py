@@ -4,19 +4,28 @@ State lives in a single process-wide object: it persists for a long-running
 server's lifetime (local dev / a warm Vercel instance) and reseeds on each cold
 start. So the demo always has documents, people, tasks, and one escalated
 question; writes (new tasks, answered questions, status changes) persist within
-a warm instance. Swap `Store` for Postgres/Upstash to make writes durable.
+a warm instance.
+
+Handbook documents are the exception: when document storage is configured
+(see `doc_store`), uploads and removals are saved there, every copy of the
+API loads them at start-up, and `sync_documents` reloads them when another
+copy has changed something.
 """
 import json
 import os
+import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
-from . import rag
+from . import doc_store, rag
 from .models import DocumentMeta, EscalatedQuestion, Gap
 
 _SEED_DIR = os.path.join(os.path.dirname(__file__), "seed")
 _DOCS_DIR = os.path.join(_SEED_DIR, "docs")
+# How often a running copy asks storage whether documents changed elsewhere.
+DOCS_SYNC_SECONDS = float(os.getenv("DOCS_SYNC_SECONDS", "5"))
 
 
 def _now() -> str:
@@ -53,6 +62,10 @@ class Store:
         self.documents: Dict[str, dict] = {}
         self.chunks: List[dict] = []
         self.index: Optional[rag.HybridIndex] = None
+        # Version of stored documents this copy has loaded; None = not loaded yet.
+        self.docs_version: Optional[int] = None
+        self._docs_checked = 0.0
+        self._docs_lock = threading.Lock()
         self.employees: List[dict] = []
         self.mentors: List[dict] = []
         self.tasks: List[dict] = []
@@ -66,15 +79,7 @@ class Store:
 
     # ── seeding ───────────────────────────────────────────────────────────────
     def _seed(self):
-        if os.path.isdir(_DOCS_DIR):
-            for fname in sorted(os.listdir(_DOCS_DIR)):
-                if not fname.endswith(".md"):
-                    continue
-                with open(os.path.join(_DOCS_DIR, fname), encoding="utf-8") as fh:
-                    text = fh.read()
-                doc_id = os.path.splitext(fname)[0]
-                self._ingest(doc_id, _title_from_markdown(text, doc_id), text, source="seed")
-        self._rebuild_index()
+        self._load_documents()
 
         people = os.path.join(_SEED_DIR, "people.json")
         if os.path.exists(people):
@@ -101,6 +106,75 @@ class Store:
 
     def _rebuild_index(self):
         self.index = rag.HybridIndex(self.chunks)
+
+    # ── handbook documents: built-in files plus stored uploads ───────────────
+    def _load_documents(self) -> None:
+        """Rebuild documents from the seed files and everything in storage.
+
+        Built into locals and swapped in at the end, so a request running on
+        another thread never sees a half-loaded handbook.
+        """
+        documents: Dict[str, dict] = {}
+        chunks: Dict[str, List[dict]] = {}
+
+        def add(doc_id, title, text, source):
+            documents[doc_id] = {"id": doc_id, "title": title, "source": source}
+            chunks[doc_id] = rag.chunk_markdown(doc_id, title, text)
+
+        if os.path.isdir(_DOCS_DIR):
+            for fname in sorted(os.listdir(_DOCS_DIR)):
+                if not fname.endswith(".md"):
+                    continue
+                with open(os.path.join(_DOCS_DIR, fname), encoding="utf-8") as fh:
+                    text = fh.read()
+                doc_id = os.path.splitext(fname)[0]
+                add(doc_id, _title_from_markdown(text, doc_id), text, "seed")
+
+        version = None
+        if doc_store.enabled():
+            try:
+                entries, version = doc_store.load_all()
+                for e in entries:
+                    if e.get("deleted"):
+                        documents.pop(e["id"], None)
+                        chunks.pop(e["id"], None)
+                    elif e.get("text"):
+                        add(e["id"], e.get("title") or e["id"], e["text"], "upload")
+            except doc_store.DocStoreError as exc:
+                print(f"[store] couldn't load stored documents: {exc}")
+                if self.index is not None:
+                    return  # keep what this copy already has; the next sync retries
+                version = None  # first load: serve the built-in handbook for now
+
+        flat = [c for doc_id in documents for c in chunks[doc_id]]
+        index = rag.HybridIndex(flat)
+        self.documents, self.chunks, self.index = documents, flat, index
+        self.docs_version = version
+        self._docs_checked = time.monotonic()
+
+    def sync_documents(self, force: bool = False) -> None:
+        """Reload documents if another copy of the API changed them.
+
+        Asks storage for one number at most every DOCS_SYNC_SECONDS, and
+        reloads only when it differs from what this copy has loaded.
+        """
+        if not doc_store.enabled():
+            return
+        if not force and time.monotonic() - self._docs_checked < DOCS_SYNC_SECONDS:
+            return
+        if not self._docs_lock.acquire(blocking=force):
+            return  # another request is already checking
+        try:
+            self._docs_checked = time.monotonic()
+            try:
+                current = doc_store.version()
+            except doc_store.DocStoreError as exc:
+                print(f"[store] document sync skipped: {exc}")
+                return
+            if force or current != self.docs_version:
+                self._load_documents()
+        finally:
+            self._docs_lock.release()
 
     # ── people lookups ────────────────────────────────────────────────────────
     def employee_by_id(self, emp_id: str) -> Optional[dict]:
@@ -261,14 +335,33 @@ class Store:
         return None
 
     # ── documents ─────────────────────────────────────────────────────────────
+    @property
+    def documents_persist(self) -> bool:
+        return doc_store.enabled()
+
     def add_document(self, doc_id: str, title: str, text: str) -> DocumentMeta:
-        self._ingest(doc_id, title, text, source="upload")
-        self._rebuild_index()
+        """Raises doc_store.DocStoreError if storage is configured but the save fails."""
+        if doc_store.enabled():
+            doc_store.save(doc_id, title, text)
+            with self._docs_lock:
+                self._load_documents()
+            if doc_id not in self.documents:  # saved, but the reload failed
+                self._ingest(doc_id, title, text, source="upload")
+                self._rebuild_index()
+        else:
+            self._ingest(doc_id, title, text, source="upload")
+            self._rebuild_index()
         return self.document_meta(doc_id)
 
     def delete_document(self, doc_id: str) -> bool:
+        """Raises doc_store.DocStoreError if storage is configured but the change fails."""
         if doc_id not in self.documents:
             return False
+        if doc_store.enabled():
+            doc_store.remove(doc_id, built_in=self.documents[doc_id]["source"] == "seed")
+            with self._docs_lock:
+                self._load_documents()
+            return True
         del self.documents[doc_id]
         self.chunks = [c for c in self.chunks if c["doc_id"] != doc_id]
         self._rebuild_index()
@@ -312,4 +405,7 @@ def get_store() -> Store:
     global _store
     if _store is None:
         _store = Store()
+    else:
+        # Pick up documents another copy of the API added or removed.
+        _store.sync_documents()
     return _store

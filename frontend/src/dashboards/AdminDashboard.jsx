@@ -206,6 +206,11 @@ function Handbook({ data, reload }) {
         }
       />
       {msg && <p role="status" className="-mt-4 mb-6 text-[15px] text-ink-soft">{msg}</p>}
+      {data.documents_persist === false && (
+        <p className="-mt-2 mb-6 max-w-[68ch] rounded-xl bg-handoff-wash px-4 py-3 text-[15px] leading-snug text-handoff-ink ring-1 ring-handoff/40">
+          Uploaded documents are only kept until the server restarts, because document storage isn’t connected. Built-in documents are always available.
+        </p>
+      )}
 
       <div className="grid gap-10 lg:grid-cols-[1fr_1fr]">
         <section>

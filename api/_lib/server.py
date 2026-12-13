@@ -15,7 +15,7 @@ from urllib.parse import quote
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import agent, auth, llm, rag, quality_rules
+from . import agent, auth, doc_store, llm, rag, quality_rules
 from .models import (
     AddCommentRequest,
     AddEmployeeRequest,
@@ -90,6 +90,7 @@ def health():
         "version": VERSION,
         "documents": len(store.documents),
         "chunks": len(store.chunks),
+        "document_storage": "upstash" if store.documents_persist else "memory",
         "dense_embeddings": bool(store.index and store.index.dense_enabled),
         "llm_provider": llm.provider(),
         "llm_models": llm.model_names(),
@@ -449,6 +450,7 @@ def admin_overview(user: User = Depends(require("admin"))):
         "gaps": [g.model_dump() for g in store.gaps],
         "questions": [q.model_dump() for q in store.questions],
         "retrieval": "hybrid" if (store.index and store.index.dense_enabled) else "bm25",
+        "documents_persist": store.documents_persist,
     }
 
 
@@ -487,14 +489,25 @@ async def upload_document(file: UploadFile = File(...), user: User = Depends(req
     text = _extract_text(name, raw)
     if not text.strip():
         raise HTTPException(status_code=400, detail="Could not extract text from file.")
+    if len(text.encode("utf-8")) > doc_store.MAX_TEXT_BYTES:
+        raise HTTPException(status_code=413, detail="That document is too long. Split it into files under 1 MB of text.")
     doc_id = os.path.splitext(os.path.basename(name))[0].lower().replace(" ", "-")
-    meta = get_store().add_document(doc_id, _title(text, doc_id), text)
+    try:
+        meta = get_store().add_document(doc_id, _title(text, doc_id), text)
+    except doc_store.DocStoreError as exc:
+        print(f"[documents] upload not saved: {exc}")
+        raise HTTPException(status_code=503, detail="Couldn't save the document. Try again in a minute.")
     return meta.model_dump()
 
 
 @app.delete("/api/documents/{doc_id}")
 def delete_document(doc_id: str, user: User = Depends(require("admin"))):
-    if not get_store().delete_document(doc_id):
+    try:
+        found = get_store().delete_document(doc_id)
+    except doc_store.DocStoreError as exc:
+        print(f"[documents] removal not saved: {exc}")
+        raise HTTPException(status_code=503, detail="Couldn't remove the document. Try again in a minute.")
+    if not found:
         raise HTTPException(status_code=404, detail="Document not found.")
     return {"deleted": doc_id}
 
