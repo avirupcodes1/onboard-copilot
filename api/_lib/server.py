@@ -22,6 +22,7 @@ from .models import (
     AddEmployeeRequest,
     AnswerQuestionRequest,
     DismissQuestionRequest,
+    ForwardRequest,
     AssignTaskRequest,
     ChatRequest,
     ChatResponse,
@@ -125,25 +126,51 @@ def me(user: User = Depends(current_user)):
 
 
 # ─── chat (OnboardBot) — any authenticated user ───────────────────────────────
+FORWARD_TOKEN_SECONDS = 2 * 3600
+
+
 @app.post("/api/chat", response_model=ChatResponse)
 def chat(req: ChatRequest, user: User = Depends(current_user)):
     if not llm.has_key():
         raise HTTPException(status_code=503, detail=f"{llm.key_env_name()} is not set on the server.")
+    emp = get_store().employee_by_id(user.id) or {}
     # Identity comes from the session, not the request body (no spoofing).
     result = agent.run_onboardbot(
-        question=req.question, role=user.role, team=user.team, employee_id=user.id, asker_name=user.name
+        question=req.question, role=user.role, team=user.team, employee_id=user.id, asker_name=user.name,
+        history=[t.model_dump() for t in req.history], job_title=emp.get("role"),
     )
+    token = None
+    if result.get("can_forward") and result.get("forward_question"):
+        token = auth.sign({"typ": "forward", "uid": user.id, "q": result["forward_question"],
+                           "r": result.get("forward_reason") or ""}, FORWARD_TOKEN_SECONDS)
     return ChatResponse(
         answer=result.get("answer", ""),
         citations=[Citation(**c) for c in result.get("citations", [])],
         confidence=result.get("confidence", 0.0),
-        escalated=result.get("escalated", False),
-        gap_id=result.get("gap_id"),
-        question_id=result.get("question_id"),
+        escalated=False,
         routed_to=result.get("routed_to"),
         declined=result.get("category") if result.get("category") in ("off_topic", "injection") else None,
+        needs_details=bool(result.get("needs_details")),
+        forward_question=result.get("forward_question") if token else None,
+        forward_token=token,
         trace=result.get("trace", []),
     )
+
+
+@app.post("/api/chat/forward")
+def forward_question(req: ForwardRequest, user: User = Depends(current_user)):
+    """Send a question to the mentor, after the new hire said yes to the chat's offer.
+
+    Only questions the chat itself offered can be sent: the token is signed by
+    the server and names the user and the exact question.
+    """
+    data = auth.verify(req.token)
+    if not data or data.get("typ") != "forward" or data.get("uid") != user.id:
+        raise HTTPException(status_code=400, detail="This offer has expired. Ask the question again.")
+    sent = agent.forward_to_mentor(data["q"], data.get("r") or "", user.id, user.role)
+    if not sent:
+        raise HTTPException(status_code=400, detail="You don't have a mentor to send this to.")
+    return {"escalated": True, **sent}
 
 
 @app.get("/api/search")

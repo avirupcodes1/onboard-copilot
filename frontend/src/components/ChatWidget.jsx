@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import ReactMarkdown from 'react-markdown'
-import { ArrowUp } from 'lucide-react'
+import { ArrowUp, Loader2 } from 'lucide-react'
 import { api } from '../api'
 import CitationChip from './CitationChip'
 
@@ -51,23 +51,80 @@ function numberSources(text, citations = []) {
     .trim()
 }
 
-function BotMessage({ m, mentorName }) {
+// How many earlier messages go with each question, so follow-ups make sense.
+const HISTORY_MESSAGES = 8
+
+// The handbook can't answer: the bot offers to send the question to the
+// mentor, and nothing is sent until the new hire says yes.
+function ForwardOffer({ m, mentorName, onChange, onSent }) {
+  const name = m.routed_to || mentorName || 'your mentor'
+  const first = name.split(' ')[0]
+  const state = m.forward_state
+
+  async function send() {
+    onChange({ forward_state: 'sending', forward_error: '' })
+    try {
+      await api.chatForward(m.forward_token)
+      onChange({ forward_state: 'sent' })
+      onSent?.()
+    } catch (e) {
+      onChange({ forward_state: undefined, forward_error: e.message || 'Couldn’t send it. Try again.' })
+    }
+  }
+
+  if (state === 'sent') {
+    return (
+      <div className="max-w-[92%] rounded-2xl bg-handoff-wash px-4 py-3.5 ring-1 ring-handoff/40">
+        <div className="text-[15px] font-semibold text-handoff-ink">Sent to {name}</div>
+        <p className="mt-1 text-[15px] leading-relaxed text-handoff-ink/90">
+          “{m.forward_question}” You’ll see {first}’s reply under My mentor.
+        </p>
+      </div>
+    )
+  }
+  return (
+    <div className="max-w-[92%] rounded-2xl bg-handoff-wash px-4 py-3.5 ring-1 ring-handoff/40">
+      <div className="text-[15px] font-semibold text-handoff-ink">Not in the handbook</div>
+      <p className="mt-1 text-[15px] leading-relaxed text-handoff-ink/90">{m.answer}</p>
+      <blockquote className="mt-2.5 rounded-xl bg-white/70 px-3.5 py-2.5 text-[14.5px] leading-snug text-ink ring-1 ring-handoff/30">
+        {m.forward_question}
+      </blockquote>
+      {state === 'declined' ? (
+        <p className="mt-3 text-[14.5px] text-handoff-ink/80">Not sent. You can still ask {first} directly.</p>
+      ) : (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={send}
+            disabled={state === 'sending'}
+            className="inline-flex items-center gap-2 rounded-xl bg-handoff-ink px-3.5 py-2 text-[14.5px] font-semibold text-white transition hover:opacity-90 disabled:opacity-60"
+          >
+            {state === 'sending' && <Loader2 size={15} className="animate-spin" aria-hidden="true" />}
+            {state === 'sending' ? 'Sending…' : `Send to ${first}`}
+          </button>
+          <button
+            type="button"
+            onClick={() => onChange({ forward_state: 'declined' })}
+            disabled={state === 'sending'}
+            className="rounded-xl px-3.5 py-2 text-[14.5px] font-semibold text-handoff-ink/80 hover:text-handoff-ink"
+          >
+            No, thanks
+          </button>
+          {m.forward_error && <span role="alert" className="text-[14px] text-red-700">{m.forward_error}</span>}
+        </div>
+      )}
+      <HowAnswered trace={m.trace} confidence={m.confidence} />
+    </div>
+  )
+}
+
+function BotMessage({ m, mentorName, onChange, onSent }) {
+  if (m.forward_token) return <ForwardOffer m={m} mentorName={mentorName} onChange={onChange} onSent={onSent} />
   if (m.declined) {
     return (
       <div className="max-w-[92%] rounded-2xl bg-paper px-4 py-3.5 ring-1 ring-doc-deep">
         <div className="text-[15px] font-semibold text-ink">{m.declined === 'injection' ? 'I can’t do that' : 'Outside what I can help with'}</div>
         <p className="mt-1 text-[15px] leading-relaxed text-ink-soft">{m.answer}</p>
-      </div>
-    )
-  }
-  if (m.escalated) {
-    return (
-      <div className="max-w-[92%] rounded-2xl bg-handoff-wash px-4 py-3.5 ring-1 ring-handoff/40">
-        <div className="text-[15px] font-semibold text-handoff-ink">Sent to {m.routed_to || mentorName || 'your mentor'}</div>
-        <div className="prose-bot mt-1 text-[15px] leading-relaxed text-handoff-ink/90">
-          <ReactMarkdown>{m.answer}</ReactMarkdown>
-        </div>
-        <HowAnswered trace={m.trace} confidence={m.confidence} />
       </div>
     )
   }
@@ -98,15 +155,25 @@ export default function ChatWidget({ onEscalate, mentorName, heading = true, cla
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
   }, [messages, busy])
 
+  // The recent conversation, so the bot understands follow-ups like “is that right?”.
+  function history() {
+    return messages
+      .filter((m) => m.role === 'user' || (m.answer && !m.error))
+      .slice(-HISTORY_MESSAGES)
+      .map((m) => (m.role === 'user' ? { role: 'user', content: m.text } : { role: 'assistant', content: m.answer }))
+  }
+
+  const update = (i) => (patch) => setMessages((ms) => ms.map((m, j) => (j === i ? { ...m, ...patch } : m)))
+
   async function ask(question) {
     if (!question.trim() || busy) return
+    const past = history()
     setInput('')
     setMessages((m) => [...m, { role: 'user', text: question }])
     setBusy(true)
     try {
-      const res = await api.chat(question)
+      const res = await api.chat(question, past)
       setMessages((m) => [...m, { role: 'bot', ...res }])
-      if (res.escalated) onEscalate?.()
     } catch (e) {
       setMessages((m) => [...m, { role: 'bot', answer: e.message || 'The question couldn’t be sent. Check your connection and try again.', citations: [], error: true }])
     } finally {
@@ -120,7 +187,7 @@ export default function ChatWidget({ onEscalate, mentorName, heading = true, cla
         <div className="border-b border-doc px-6 pb-4 pt-5">
           <h2 className="text-[19px] font-bold tracking-[-0.02em]">Ask the handbook</h2>
           <p className="mt-0.5 text-[14.5px] text-ink-soft">
-            Answers link to the section they came from. If the handbook doesn’t cover it, the question goes to {mentorName || 'your mentor'}.
+            Answers link to the section they came from. If the handbook doesn’t cover it, you can send the question to {mentorName || 'your mentor'}.
           </p>
         </div>
       )}
@@ -150,7 +217,7 @@ export default function ChatWidget({ onEscalate, mentorName, heading = true, cla
               <div className="max-w-[80%] rounded-2xl rounded-br-md bg-indigo-600 px-4 py-2.5 text-[15px] leading-snug text-white">{m.text}</div>
             </div>
           ) : (
-            <BotMessage key={i} m={m} mentorName={mentorName} />
+            <BotMessage key={i} m={m} mentorName={mentorName} onChange={update(i)} onSent={onEscalate} />
           ),
         )}
 

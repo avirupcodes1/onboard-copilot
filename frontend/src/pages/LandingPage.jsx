@@ -17,7 +17,7 @@ const STEPS = [
   { title: 'Turns the question into a search', body: '“How many PTO days do I get?” becomes “engineering team PTO policy allowance”.' },
   { title: 'Searches every handbook section', body: 'Keyword and meaning search run side by side, and the six best sections are kept.' },
   { title: 'Checks it can back the answer up', body: 'A second pass scores whether those sections really cover the question. Here: 0.90.' },
-  { title: 'Answers with the source, or asks a person', body: 'Covered: a short answer citing the section. Not covered, like leave in Germany: it goes to the new hire’s mentor.' },
+  { title: 'Answers with the source, or asks a person', body: 'Covered: a short answer citing the section. Not covered, like leave in Germany: it offers to send the question to the new hire’s mentor.' },
 ]
 
 const ROLES = [
@@ -34,7 +34,7 @@ const PLANS = [
 
 const FAQS = [
   { q: 'How long does setup take?', a: 'Upload your existing handbook and policies and it can answer right away. There is nothing to train.' },
-  { q: 'What happens when it doesn’t know the answer?', a: 'It doesn’t guess. The question goes to the new hire’s mentor, and admins see it in a list of topics the handbook is missing.' },
+  { q: 'What happens when it doesn’t know the answer?', a: 'It doesn’t guess. It offers to send the question to the new hire’s mentor, and admins see it in a list of topics the handbook is missing.' },
   { q: 'Do mentors need to be online all the time?', a: 'No. Most questions are answered from the docs. Mentors only see the few the docs can’t cover, and reply when they can.' },
   { q: 'Can I try it first?', a: 'Yes. The demo signs you in as a new hire, mentor or admin with a sample company handbook already loaded.' },
 ]
@@ -296,7 +296,7 @@ export default function LandingPage({ onGetStarted }) {
             </h1>
             <p className="mt-7 max-w-[34rem] text-lg leading-relaxed text-ink-soft sm:text-xl">
               OnboardCopilot answers new-hire questions from your own handbook and shows the exact section it used.
-              When the handbook doesn’t cover something, the question goes to their mentor instead of getting a guess.
+              When the handbook doesn’t cover something, they can send the question to their mentor instead of getting a guess.
             </p>
             <div className="mt-9 flex flex-wrap gap-3">
               <button onClick={onGetStarted} className="rounded-xl bg-indigo-600 px-6 py-3.5 text-base font-semibold text-white shadow-[0_10px_30px_-10px_rgba(226,0,116,.7)] transition hover:-translate-y-0.5 hover:bg-indigo-700">

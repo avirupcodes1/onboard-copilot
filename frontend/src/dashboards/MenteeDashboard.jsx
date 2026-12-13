@@ -17,7 +17,7 @@ function AskPage({ mentor, onEscalate }) {
     <>
       <PageHead
         title="Ask the handbook"
-        lede={`Answers link to the handbook section they came from. If the handbook doesn’t cover it, the question goes to ${mentorName || 'your mentor'}.`}
+        lede={`Answers link to the handbook section they came from. If the handbook doesn’t cover it, you can send the question to ${mentorName || 'your mentor'}.`}
       />
       <ChatWidget onEscalate={onEscalate} mentorName={mentorName} heading={false} className="h-[min(680px,calc(100vh-290px))] min-h-[460px]" />
     </>
