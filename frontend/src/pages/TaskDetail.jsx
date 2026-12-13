@@ -7,6 +7,7 @@ import { api } from '../api'
 import { useAuth } from '../auth/AuthContext'
 import { announceTaskChange, taskHome } from '../sections'
 import CitationChip from '../components/CitationChip'
+import { useConfirm } from '../components/ConfirmDialog'
 import { panel, primaryBtn, quietBtn } from '../components/ui'
 
 // One task: a compact header (status, people, next step), the description, a
@@ -302,6 +303,7 @@ function Composer({ people, me, onPost, onAttach, uploading }) {
 
 // ─── page ─────────────────────────────────────────────────────────────────────
 export default function TaskDetail({ id }) {
+  const confirm = useConfirm()
   const { user } = useAuth()
   const [detail, setDetail] = useState(null)
   const [error, setError] = useState('')
@@ -516,7 +518,7 @@ export default function TaskDetail({ id }) {
                   <span className="text-[12.5px] text-ink-faint">{sizeOf(f.size)}</span>
                   <button onClick={() => download(f)} aria-label={`Download ${f.name}`} className="rounded-lg p-1 text-ink-faint hover:bg-paper hover:text-ink"><Download size={15} /></button>
                   {canRemove && (
-                    <button onClick={() => { if (confirm(`Remove ${f.name}?`)) run(() => api.taskDeleteAttachment(id, f.id)) }} aria-label={`Remove ${f.name}`} className="rounded-lg p-1 text-ink-faint hover:bg-paper hover:text-red-600"><Trash2 size={15} /></button>
+                    <button onClick={async () => { if (await confirm({ title: 'Remove this file?', body: `${f.name} will be removed from this task for everyone. This can’t be undone.`, confirmLabel: 'Remove file' })) run(() => api.taskDeleteAttachment(id, f.id)) }} aria-label={`Remove ${f.name}`} className="rounded-lg p-1 text-ink-faint hover:bg-paper hover:text-red-600"><Trash2 size={15} /></button>
                   )}
                 </li>
               )
@@ -544,7 +546,7 @@ export default function TaskDetail({ id }) {
                         {c.pending ? <span className="text-ink-faint">Sending…</span> : <When at={c.created_at} />}
                         {mine && !c.pending && (
                           <button
-                            onClick={() => { if (confirm('Delete this message?')) run(() => api.taskDeleteComment(id, c.id)) }}
+                            onClick={async () => { if (await confirm({ title: 'Delete this message?', body: 'It will be removed for everyone on this task. This can’t be undone.', confirmLabel: 'Delete message' })) run(() => api.taskDeleteComment(id, c.id)) }}
                             className="font-semibold text-ink-faint opacity-0 transition hover:text-red-600 focus:opacity-100 group-hover:opacity-100"
                           >
                             Delete

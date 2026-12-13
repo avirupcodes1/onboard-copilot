@@ -4,6 +4,7 @@ import { api } from '../api'
 import { dismissLabel } from '../qualityRules'
 import { useSection } from '../sections'
 import { field, primaryBtn, quietBtn, panel, PageHead, Empty } from '../components/ui'
+import { useConfirm } from '../components/ConfirmDialog'
 
 // Admin workspace: one page per area, picked from the top bar's tabs.
 
@@ -149,6 +150,7 @@ function People({ data, reload }) {
 
 // ─── Handbook ─────────────────────────────────────────────────────────────────
 function Handbook({ data, reload }) {
+  const confirm = useConfirm()
   const docs = data.documents
   const sections = docs.reduce((s, d) => s + d.chunks, 0)
   const fileRef = useRef(null)
@@ -176,7 +178,12 @@ function Handbook({ data, reload }) {
   }
 
   async function remove(d) {
-    if (!confirm(`Remove “${d.title}” from the handbook? The chat will stop answering from it.`)) return
+    const ok = await confirm({
+      title: 'Remove this document?',
+      body: `“${d.title}” will be removed from the handbook, and the chat will stop answering from it.`,
+      confirmLabel: 'Remove document',
+    })
+    if (!ok) return
     await api.deleteDocument(d.id)
     reload()
   }

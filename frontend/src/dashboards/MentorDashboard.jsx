@@ -3,6 +3,7 @@ import { Loader2, Sparkles } from 'lucide-react'
 import { api } from '../api'
 import { useSection, TASKS_CHANGED } from '../sections'
 import TaskBoard from '../components/TaskBoard'
+import { useConfirm } from '../components/ConfirmDialog'
 import { titleProblem, answerProblem, reasonProblem, DISMISS_REASONS, dismissLabel } from '../qualityRules'
 import { field, primaryBtn, quietBtn, panel, PageHead, Empty, TaskSegments } from '../components/ui'
 
@@ -241,6 +242,7 @@ function QuestionsPage({ questions, reload }) {
 // ─── Mentees ──────────────────────────────────────────────────────────────────
 function MenteePlan({ m, reload }) {
   const first = m.name.split(' ')[0]
+  const confirm = useConfirm()
   const tasks = m.tasks || []
   const blank = { title: '', description: '', category: 'Learning', estimated_time: '30 min' }
   const [adding, setAdding] = useState(false)
@@ -391,7 +393,12 @@ function MenteePlan({ m, reload }) {
           onStatusChange={async (id, status) => { await api.mentorSetTaskStatus(id, status); reload() }}
           onDelete={async (id) => {
             const t = tasks.find((x) => x.id === id)
-            if (!confirm(`Remove “${t?.title}” from ${first}’s plan?`)) return
+            const ok = await confirm({
+              title: 'Remove this task?',
+              body: `“${t?.title}” will be removed from ${first}’s plan, with its messages and files. This can’t be undone.`,
+              confirmLabel: 'Remove task',
+            })
+            if (!ok) return
             await api.mentorDeleteTask(id)
             reload()
           }}
