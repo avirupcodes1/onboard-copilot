@@ -1,217 +1,243 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Users, MessageCircleQuestion, Wand2, Plus, Send, Loader2, CheckCircle2, ClipboardList, ChevronDown } from 'lucide-react'
+import { Loader2, Sparkles } from 'lucide-react'
 import { api } from '../api'
+import { useSection } from '../sections'
 import TaskList from '../components/TaskList'
+import { field, primaryBtn, quietBtn, panel, PageHead, Empty, TaskSegments } from '../components/ui'
 
-function Card({ title, subtitle, icon, children }) {
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
-      <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
-        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-500">{icon}</div>
-        <div>
-          <div className="text-sm font-semibold">{title}</div>
-          {subtitle && <div className="text-xs text-slate-400">{subtitle}</div>}
-        </div>
-      </div>
-      <div className="p-4">{children}</div>
-    </div>
-  )
-}
+// Mentor workspace: Questions (the inbox of questions the handbook couldn't
+// answer) and Mentees (each new hire's plan), as tabs in the top bar.
 
-function MenteeCard({ m, onChanged }) {
-  const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState('')
-  const [showForm, setShowForm] = useState(false)
-  const [showTasks, setShowTasks] = useState(false)
-  const [form, setForm] = useState({ title: '', description: '', category: 'Learning', estimated_time: '30 min' })
-  const tasks = m.tasks || []
+const CATEGORIES = ['Learning', 'Tools', 'Security', 'Compliance', 'People', 'Benefits', 'General']
 
-  async function generate() {
-    setBusy(true)
-    setMsg('')
-    try {
-      const r = await api.generateTasks(m.id)
-      setMsg(r.message)
-      setShowTasks(true) // show the mentee's list so the new tasks are visible
-      onChanged?.()
-    } catch (e) {
-      setMsg(`⚠️ ${e.message}`)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function assign(e) {
-    e.preventDefault()
-    if (!form.title.trim()) return
-    setBusy(true)
-    try {
-      await api.assignTask({ mentee_id: m.id, ...form })
-      setForm({ title: '', description: '', category: 'Learning', estimated_time: '30 min' })
-      setShowForm(false)
-      setMsg('Task assigned.')
-      setShowTasks(true)
-      onChanged?.()
-    } catch (e2) {
-      setMsg(`⚠️ ${e2.message}`)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function setStatus(taskId, status) {
-    await api.mentorSetTaskStatus(taskId, status)
-    onChanged?.()
-  }
-
-  async function removeTask(taskId) {
-    await api.mentorDeleteTask(taskId)
-    onChanged?.()
-  }
-
-  return (
-    <div className="rounded-lg border border-slate-100 p-3">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-indigo-100 text-xs font-medium text-indigo-700">
-            {m.initials}
-          </div>
-          <div>
-            <div className="text-sm font-medium text-slate-800">{m.name}</div>
-            <div className="text-xs text-slate-400">{m.role} · {m.team}</div>
-          </div>
-        </div>
-        <div className="text-right">
-          <div className="text-sm font-semibold text-indigo-600">{m.progress}%</div>
-          <div className="text-[11px] text-slate-400">{m.tasks_done}/{m.tasks_total} tasks</div>
-        </div>
-      </div>
-      <div className="mt-2 h-1.5 w-full rounded-full bg-slate-100">
-        <div className="h-1.5 rounded-full bg-indigo-500" style={{ width: `${m.progress}%` }} />
-      </div>
-
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button onClick={generate} disabled={busy} className="flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-medium text-white disabled:opacity-40">
-          {busy ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />} Generate tasks (AI)
-        </button>
-        <button onClick={() => setShowForm((v) => !v)} className="flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-50">
-          <Plus size={13} /> Assign task
-        </button>
-        <button
-          onClick={() => setShowTasks((v) => !v)}
-          className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs ${showTasks ? 'border-indigo-300 bg-indigo-50 text-indigo-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}
-        >
-          <ClipboardList size={13} /> Tasks ({tasks.length})
-          <ChevronDown size={13} className={`transition-transform ${showTasks ? 'rotate-180' : ''}`} />
-        </button>
-        {m.open_questions > 0 && (
-          <span className="ml-auto rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-700">{m.open_questions} open Q</span>
-        )}
-      </div>
-
-      {msg && <div className="mt-2 text-xs text-slate-500">{msg}</div>}
-
-      {showTasks && (
-        <div className="mt-3 rounded-lg border border-slate-100 bg-slate-50/60 p-2.5">
-          <div className="mb-2 flex items-center justify-between px-0.5">
-            <span className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
-              {m.name.split(' ')[0]}'s tasks · {tasks.filter((t) => t.status === 'done').length}/{tasks.length} done
-            </span>
-            <span className="text-[11px] text-slate-400">click a status icon to update · hover to remove</span>
-          </div>
-          <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
-            <TaskList tasks={tasks} onStatusChange={setStatus} onDelete={removeTask} />
-          </div>
-        </div>
-      )}
-
-      {showForm && (
-        <form onSubmit={assign} className="mt-3 space-y-2 rounded-lg bg-slate-50 p-2.5">
-          <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Task title" className="w-full rounded border border-slate-200 px-2 py-1.5 text-xs outline-none focus:border-indigo-400" />
-          <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Description" className="w-full rounded border border-slate-200 px-2 py-1.5 text-xs outline-none focus:border-indigo-400" />
-          <div className="flex gap-2">
-            <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className="rounded border border-slate-200 px-2 py-1.5 text-xs">
-              {['Learning', 'Tools', 'Security', 'Compliance', 'People', 'Benefits', 'General'].map((c) => <option key={c}>{c}</option>)}
-            </select>
-            <input value={form.estimated_time} onChange={(e) => setForm({ ...form, estimated_time: e.target.value })} className="w-24 rounded border border-slate-200 px-2 py-1.5 text-xs" />
-            <button disabled={busy} className="ml-auto rounded bg-slate-800 px-3 py-1.5 text-xs text-white disabled:opacity-40">Assign</button>
-          </div>
-        </form>
-      )}
-    </div>
-  )
-}
-
-function QuestionInbox({ questions, onAnswered }) {
+// ─── Questions ────────────────────────────────────────────────────────────────
+function QuestionsPage({ questions, reload }) {
   const [drafts, setDrafts] = useState({})
   const [busy, setBusy] = useState(null)
+  const [err, setErr] = useState({})
   const open = questions.filter((q) => q.status === 'open')
   const answered = questions.filter((q) => q.status === 'answered')
 
   async function send(q) {
     const answer = (drafts[q.id] || '').trim()
-    if (!answer) return
+    if (!answer) {
+      setErr({ ...err, [q.id]: 'Write an answer before sending.' })
+      return
+    }
     setBusy(q.id)
+    setErr({ ...err, [q.id]: '' })
     try {
       await api.answerQuestion(q.id, answer)
-      onAnswered?.()
+      setDrafts({ ...drafts, [q.id]: '' })
+      await reload()
+    } catch (e) {
+      setErr({ ...err, [q.id]: e.message })
     } finally {
       setBusy(null)
     }
   }
 
   return (
-    <div className="space-y-3">
-      {open.length === 0 && answered.length === 0 && (
-        <div className="py-6 text-center text-sm text-slate-400">
-          No escalations yet. When OnboardBot can't answer a mentee's question, it lands here.
-        </div>
+    <>
+      <PageHead
+        title="Questions"
+        lede={
+          open.length
+            ? `${open.length} ${open.length === 1 ? 'question needs' : 'questions need'} your answer. These are questions the handbook couldn’t answer, so the chat sent them to you.`
+            : 'You’re all caught up. When the handbook can’t answer one of your mentees’ questions, it lands here.'
+        }
+      />
+
+      {open.length > 0 && (
+        <ul className="space-y-4">
+          {open.map((q) => (
+            <li key={q.id} className="rounded-2xl bg-handoff-wash p-5 ring-1 ring-handoff/40 sm:p-6">
+              <div className="text-[14px] font-semibold text-handoff-ink/75">{q.mentee_name || 'A mentee'} asked</div>
+              <div className="mt-1 text-[18px] font-semibold leading-snug text-handoff-ink">{q.question}</div>
+              <label htmlFor={`answer-${q.id}`} className="mt-4 block text-[14.5px] font-semibold text-handoff-ink">Your answer</label>
+              <textarea
+                id={`answer-${q.id}`}
+                value={drafts[q.id] || ''}
+                onChange={(e) => setDrafts({ ...drafts, [q.id]: e.target.value })}
+                rows={3}
+                className={`${field} !bg-white resize-y`}
+              />
+              {err[q.id] && <p role="alert" className="mt-2 text-[14px] text-indigo-800">{err[q.id]}</p>}
+              <button onClick={() => send(q)} disabled={busy === q.id} className={`${primaryBtn} mt-3`}>
+                {busy === q.id && <Loader2 size={17} className="animate-spin" aria-hidden="true" />}
+                {busy === q.id ? 'Sending…' : `Send answer to ${(q.mentee_name || 'mentee').split(' ')[0]}`}
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
-      {open.map((q) => (
-        <div key={q.id} className="rounded-lg border border-amber-100 bg-amber-50/50 p-3">
-          <div className="text-sm font-medium text-slate-800">{q.question}</div>
-          <div className="mt-0.5 text-[11px] text-slate-500">from {q.mentee_name} · {q.reason}</div>
-          <textarea
-            value={drafts[q.id] || ''}
-            onChange={(e) => setDrafts({ ...drafts, [q.id]: e.target.value })}
-            placeholder="Write an answer for your mentee…"
-            className="mt-2 h-16 w-full resize-none rounded border border-slate-200 p-2 text-xs outline-none focus:border-indigo-400"
-          />
-          <button onClick={() => send(q)} disabled={busy === q.id} className="mt-1 flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40">
-            {busy === q.id ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />} Send answer
+
+      {answered.length > 0 && (
+        <section className={open.length ? 'mt-12' : ''}>
+          <h2 className="mb-3 text-[19px] font-bold tracking-[-0.02em]">Answered <span className="text-ink-faint">{answered.length}</span></h2>
+          <ul className={`${panel} divide-y divide-doc`}>
+            {answered.map((q) => (
+              <li key={q.id} className="px-5 py-4">
+                <div className="text-[15.5px] font-semibold leading-snug">{q.question}</div>
+                <div className="mt-0.5 text-[14px] text-ink-faint">Asked by {q.mentee_name || 'a mentee'}</div>
+                {q.answer && <p className="mt-2.5 rounded-xl bg-paper px-4 py-3 text-[14.5px] leading-snug text-ink-soft">{q.answer}</p>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {questions.length === 0 && <Empty>No questions yet.</Empty>}
+    </>
+  )
+}
+
+// ─── Mentees ──────────────────────────────────────────────────────────────────
+function MenteePlan({ m, reload }) {
+  const first = m.name.split(' ')[0]
+  const tasks = m.tasks || []
+  const blank = { title: '', description: '', category: 'Learning', estimated_time: '30 min' }
+  const [adding, setAdding] = useState(false)
+  const [form, setForm] = useState(blank)
+  const [busy, setBusy] = useState('')
+  const [msg, setMsg] = useState('')
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
+
+  async function generate() {
+    setBusy('generate')
+    setMsg('')
+    try {
+      const r = await api.generateTasks(m.id)
+      setMsg(r.message)
+      await reload()
+    } catch (e) {
+      setMsg(e.message)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function assign(e) {
+    e.preventDefault()
+    if (!form.title.trim()) {
+      setMsg('Give the task a title.')
+      return
+    }
+    setBusy('assign')
+    setMsg('')
+    try {
+      await api.assignTask({ mentee_id: m.id, ...form })
+      setForm(blank)
+      setAdding(false)
+      setMsg(`Task added to ${first}’s plan.`)
+      await reload()
+    } catch (e2) {
+      setMsg(e2.message)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return (
+    <div>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h2 className="text-[24px] font-bold leading-tight tracking-[-0.025em]">{m.name}</h2>
+          <p className="mt-1 text-[15.5px] text-ink-soft">
+            {[m.role, m.team].filter(Boolean).join(', ')}. {m.tasks_done} of {m.tasks_total} tasks done
+            {m.open_questions > 0 && <span className="font-semibold text-handoff-ink">, {m.open_questions} {m.open_questions === 1 ? 'question' : 'questions'} waiting for you</span>}.
+          </p>
+        </div>
+        <div className="flex shrink-0 flex-wrap gap-2">
+          <button onClick={generate} disabled={!!busy} className={primaryBtn}>
+            {busy === 'generate' ? <Loader2 size={17} className="animate-spin" aria-hidden="true" /> : <Sparkles size={17} aria-hidden="true" />}
+            {busy === 'generate' ? 'Drafting tasks…' : 'Draft tasks from the handbook'}
           </button>
+          {!adding && <button onClick={() => setAdding(true)} className={quietBtn}>Add a task</button>}
         </div>
-      ))}
-      {answered.map((q) => (
-        <div key={q.id} className="rounded-lg border border-slate-100 p-3">
-          <div className="text-sm font-medium text-slate-600">{q.question}</div>
-          <div className="mt-1 flex items-center gap-1 text-[11px] text-emerald-600"><CheckCircle2 size={12} /> answered for {q.mentee_name}</div>
-          <div className="mt-1 text-xs text-slate-500">{q.answer}</div>
-        </div>
-      ))}
+      </div>
+      <TaskSegments tasks={tasks} className="mt-5" />
+      {msg && <p role="status" className="mt-4 text-[15px] text-ink-soft">{msg}</p>}
+
+      {adding && (
+        <form onSubmit={assign} noValidate className={`${panel} mt-6 p-5`}>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="text-[14.5px] font-semibold sm:col-span-2">Task<input value={form.title} onChange={set('title')} placeholder="Pair on your first code review" className={field} /></label>
+            <label className="text-[14.5px] font-semibold sm:col-span-2">Details <span className="font-normal text-ink-faint">(optional)</span><input value={form.description} onChange={set('description')} className={field} /></label>
+            <label className="text-[14.5px] font-semibold">Type
+              <select value={form.category} onChange={set('category')} className={field}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select>
+            </label>
+            <label className="text-[14.5px] font-semibold">Time it takes<input value={form.estimated_time} onChange={set('estimated_time')} className={field} /></label>
+          </div>
+          <div className="mt-5 flex flex-wrap gap-3">
+            <button disabled={!!busy} className={primaryBtn}>{busy === 'assign' && <Loader2 size={17} className="animate-spin" aria-hidden="true" />} Add to {first}’s plan</button>
+            <button type="button" onClick={() => { setAdding(false); setMsg('') }} className={quietBtn}>Cancel</button>
+          </div>
+        </form>
+      )}
+
+      <div className={`${panel} mt-6`}>
+        <TaskList
+          tasks={tasks}
+          onStatusChange={async (id, status) => { await api.mentorSetTaskStatus(id, status); reload() }}
+          onDelete={async (id) => { await api.mentorDeleteTask(id); reload() }}
+        />
+      </div>
     </div>
   )
 }
 
+function MenteesPage({ mentees, reload }) {
+  const [selected, setSelected] = useState(null)
+  const current = mentees.find((m) => m.id === selected) || mentees[0]
+  if (!mentees.length) {
+    return <><PageHead title="Mentees" /><Empty>No new hires are paired with you yet.</Empty></>
+  }
+  return (
+    <>
+      <PageHead title="Mentees" lede={`${mentees.length} ${mentees.length === 1 ? 'new hire is' : 'new hires are'} paired with you. Pick one to see and change their first-week plan.`} />
+      <div className="grid gap-8 lg:grid-cols-[280px_1fr]">
+        <ul className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0" aria-label="Your mentees">
+          {mentees.map((m) => {
+            const on = m.id === current?.id
+            return (
+              <li key={m.id} className="shrink-0">
+                <button
+                  onClick={() => setSelected(m.id)}
+                  aria-current={on ? 'true' : undefined}
+                  className={`flex w-full min-w-[220px] items-center gap-3 rounded-2xl px-4 py-3 text-left transition ${on ? 'bg-white ring-2 ring-indigo-600' : 'hover:bg-white/70'}`}
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[11px] bg-indigo-50 text-[13px] font-bold text-indigo-700">{m.initials}</span>
+                  <span className="min-w-0 flex-1 leading-tight">
+                    <span className="block truncate text-[15.5px] font-semibold">{m.name}</span>
+                    <span className="block text-[14px] text-ink-faint">
+                      {m.tasks_done} of {m.tasks_total} done{m.open_questions > 0 && <span className="font-semibold text-handoff-ink">, {m.open_questions} waiting</span>}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+        {current && <MenteePlan key={current.id} m={current} reload={reload} />}
+      </div>
+    </>
+  )
+}
+
 export default function MentorDashboard() {
+  const { active } = useSection('mentor')
   const [data, setData] = useState(null)
-  const load = useCallback(() => api.mentorOverview().then(setData).catch(() => {}), [])
+  const [error, setError] = useState('')
+  const load = useCallback(
+    () => api.mentorOverview().then((d) => { setData(d); setError('') }).catch((e) => setError(e.message || 'Couldn’t load your workspace.')),
+    [],
+  )
   useEffect(() => { load() }, [load])
 
-  const mentees = data?.mentees ?? []
-  const questions = data?.questions ?? []
-  const openCount = questions.filter((q) => q.status === 'open').length
-
-  return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      <Card title="Your mentees" subtitle={`${mentees.length} assigned`} icon={<Users size={15} />}>
-        <div className="space-y-3">
-          {mentees.map((m) => <MenteeCard key={m.id} m={m} onChanged={load} />)}
-        </div>
-      </Card>
-      <Card title="Questions to answer" subtitle={`${openCount} waiting · human-in-the-loop for OnboardBot`} icon={<MessageCircleQuestion size={15} />}>
-        <QuestionInbox questions={questions} onAnswered={load} />
-      </Card>
-    </div>
-  )
+  if (error && !data) return <Empty>{error} Refresh the page to try again.</Empty>
+  if (!data) return <div className="py-16 text-center text-[15px] text-ink-faint">Loading…</div>
+  return active === 'mentees'
+    ? <MenteesPage mentees={data.mentees} reload={load} />
+    : <QuestionsPage questions={data.questions} reload={load} />
 }

@@ -1,38 +1,106 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
 import { useAuth } from '../auth/AuthContext'
+import { useSection } from '../sections'
 import ChatWidget from '../components/ChatWidget'
 import TaskList from '../components/TaskList'
+import { PageHead, TaskSegments, Empty, panel } from '../components/ui'
 
-// One segment per task, so progress shows which tasks are done, not just a percent.
-function TaskSegments({ tasks }) {
-  if (!tasks.length) return null
+// New-hire workspace: Ask the handbook, My tasks, My mentor (tabs in the top bar).
+// Every page stays mounted and only the active one is shown, so the chat
+// conversation survives switching tabs.
+
+function AskPage({ mentor, onEscalate }) {
+  const mentorName = mentor?.name
   return (
-    <div className="mt-6 flex gap-1.5" aria-hidden="true">
-      {tasks.map((t) => (
-        <div
-          key={t.id}
-          title={`${t.title}: ${t.status.replace('-', ' ')}`}
-          className={`h-2.5 flex-1 rounded-full ${
-            t.status === 'done' ? 'bg-indigo-600' : t.status === 'in-progress' ? 'bg-indigo-600/35' : 'bg-doc-deep/60'
-          }`}
-        />
-      ))}
-    </div>
+    <>
+      <PageHead
+        title="Ask the handbook"
+        lede={`Answers link to the handbook section they came from. If the handbook doesn’t cover it, the question goes to ${mentorName || 'your mentor'}.`}
+      />
+      <ChatWidget onEscalate={onEscalate} mentorName={mentorName} heading={false} className="h-[min(680px,calc(100vh-290px))] min-h-[460px]" />
+    </>
   )
 }
 
-function SectionHeading({ children, note }) {
+function TasksPage({ user, data, onStatus }) {
+  const tasks = data?.tasks ?? []
+  const done = tasks.filter((t) => t.status === 'done').length
   return (
-    <div className="mb-3 flex items-baseline justify-between gap-3">
-      <h2 className="text-[19px] font-bold tracking-[-0.02em]">{children}</h2>
-      {note && <span className="text-[14px] text-ink-faint">{note}</span>}
-    </div>
+    <>
+      <PageHead
+        title={`${user.name.split(' ')[0]}’s first weeks`}
+        lede={data ? `${done} of ${tasks.length} tasks done. Click the circle next to a task to mark it started or done.` : 'Loading your onboarding plan…'}
+      >
+        <TaskSegments tasks={tasks} className="mt-6" />
+        {tasks.length > 0 && <span className="sr-only">{done} of {tasks.length} onboarding tasks done</span>}
+      </PageHead>
+      {data && (tasks.length ? (
+        <div className={panel}><TaskList tasks={tasks} onStatusChange={onStatus} /></div>
+      ) : (
+        <Empty>No tasks yet. Your mentor will add your first-week plan here.</Empty>
+      ))}
+    </>
+  )
+}
+
+function MentorPage({ data }) {
+  const mentor = data?.mentor
+  const questions = data?.questions ?? []
+  if (!data) return null
+  if (!mentor) return <><PageHead title="My mentor" /><Empty>You don’t have a mentor yet. Your admin will pair you with one.</Empty></>
+  const first = mentor.name.split(' ')[0]
+  const waiting = questions.filter((q) => q.status !== 'answered').length
+  return (
+    <>
+      <PageHead
+        title="My mentor"
+        lede={`Questions the handbook can’t answer go to ${first}. ${waiting ? `${waiting} ${waiting === 1 ? 'is' : 'are'} waiting for an answer.` : ''}`}
+      />
+      <div className="grid gap-8 lg:grid-cols-[320px_1fr]">
+        <div className="h-fit rounded-2xl bg-handoff-wash p-6 ring-1 ring-handoff/40">
+          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-handoff text-[18px] font-bold text-handoff-ink">{mentor.initials}</div>
+          <div className="mt-4 text-[20px] font-bold leading-tight text-handoff-ink">{mentor.name}</div>
+          <div className="mt-1 text-[15px] text-handoff-ink/75">{mentor.specialty || mentor.team}</div>
+          {mentor.email && (
+            <a href={`mailto:${mentor.email}`} className="mt-4 inline-block text-[15px] font-semibold text-handoff-ink underline decoration-handoff underline-offset-4">
+              {mentor.email}
+            </a>
+          )}
+        </div>
+
+        <section>
+          <h2 className="mb-3 text-[19px] font-bold tracking-[-0.02em]">Your questions</h2>
+          {questions.length === 0 ? (
+            <Empty>Nothing sent to {first} yet. Ask the handbook first; anything it can’t answer comes here.</Empty>
+          ) : (
+            <ul className={`${panel} divide-y divide-doc`}>
+              {[...questions].sort((a, b) => (a.status === 'answered') - (b.status === 'answered')).map((q) => (
+                <li key={q.id} className="px-5 py-4">
+                  <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+                    <div className="text-[15.5px] font-semibold leading-snug">{q.question}</div>
+                    <span className={`shrink-0 text-[14px] font-semibold ${q.status === 'answered' ? 'text-ink-faint' : 'text-handoff-ink'}`}>
+                      {q.status === 'answered' ? 'Answered' : 'Waiting'}
+                    </span>
+                  </div>
+                  {q.status === 'answered' && q.answer && (
+                    <p className="mt-2.5 rounded-xl bg-handoff-wash px-4 py-3 text-[15px] leading-snug text-handoff-ink">
+                      <span className="font-semibold">{first}:</span> {q.answer}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+    </>
   )
 }
 
 export default function MenteeDashboard() {
   const { user } = useAuth()
+  const { active } = useSection('mentee')
   const [data, setData] = useState(null)
 
   const load = useCallback(() => {
@@ -47,83 +115,11 @@ export default function MenteeDashboard() {
     load()
   }
 
-  const tasks = data?.tasks ?? []
-  const done = tasks.filter((t) => t.status === 'done').length
-  const mentor = data?.mentor
-  const mentorFirst = mentor?.name?.split(' ')[0]
-  const questions = data?.questions ?? []
-  const waiting = questions.filter((q) => q.status !== 'answered').length
-
   return (
-    <div>
-      <section className="pb-8 pt-2">
-        <h1 className="text-[clamp(2rem,4vw,2.9rem)] font-[720] leading-[1] tracking-[-0.035em]">
-          {user.name.split(' ')[0]}’s first weeks
-        </h1>
-        <p className="mt-3 text-[17px] text-ink-soft">
-          {data ? (
-            <>
-              {done} of {tasks.length} tasks done.
-              {mentor && <> Your mentor is <span className="font-semibold text-ink">{mentor.name}</span>.</>}
-            </>
-          ) : (
-            'Loading your onboarding plan…'
-          )}
-        </p>
-        <TaskSegments tasks={tasks} />
-        {tasks.length > 0 && <span className="sr-only">{done} of {tasks.length} onboarding tasks done</span>}
-      </section>
-
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1.45fr_1fr]">
-        <ChatWidget onEscalate={load} mentorName={mentor?.name} />
-
-        <div className="space-y-10">
-          <section>
-            <SectionHeading note="Click the circle to change status">Your tasks</SectionHeading>
-            <div className="max-h-[420px] overflow-y-auto rounded-2xl bg-white ring-1 ring-ink/[.07]">
-              <TaskList tasks={tasks} onStatusChange={changeStatus} />
-            </div>
-          </section>
-
-          {mentor && (
-            <section>
-              <SectionHeading note={waiting ? `${waiting} waiting` : undefined}>Questions for {mentorFirst}</SectionHeading>
-              <div className="rounded-2xl bg-handoff-wash p-5 ring-1 ring-handoff/40">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-handoff text-[14px] font-bold text-handoff-ink">
-                    {mentor.initials}
-                  </div>
-                  <div className="min-w-0 leading-tight">
-                    <div className="text-[16px] font-semibold text-handoff-ink">{mentor.name}</div>
-                    <div className="truncate text-[14px] text-handoff-ink/75">{mentor.specialty || mentor.team}</div>
-                  </div>
-                </div>
-
-                {questions.length === 0 ? (
-                  <p className="mt-4 text-[15px] leading-snug text-handoff-ink/85">
-                    When the handbook doesn’t cover a question, the chat sends it to {mentorFirst}. Those questions and {mentorFirst}’s answers show up here.
-                  </p>
-                ) : (
-                  <ul className="mt-4 divide-y divide-handoff/30 border-t border-handoff/30">
-                    {questions.map((q) => (
-                      <li key={q.id} className="py-3.5">
-                        <div className="text-[15px] font-medium leading-snug text-handoff-ink">{q.question}</div>
-                        {q.status === 'answered' ? (
-                          <div className="mt-2 rounded-xl bg-white px-3.5 py-2.5 text-[14px] leading-snug text-ink">
-                            <span className="font-semibold">{mentorFirst}:</span> {q.answer}
-                          </div>
-                        ) : (
-                          <div className="mt-1 text-[14px] text-handoff-ink/70">Waiting for {mentorFirst}’s answer</div>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </section>
-          )}
-        </div>
-      </div>
-    </div>
+    <>
+      <div hidden={active !== 'ask'}><AskPage mentor={data?.mentor} onEscalate={load} /></div>
+      <div hidden={active !== 'tasks'}><TasksPage user={user} data={data} onStatus={changeStatus} /></div>
+      <div hidden={active !== 'mentor'}><MentorPage data={data} /></div>
+    </>
   )
 }

@@ -3,6 +3,15 @@ import { useEffect, useState } from 'react'
 // Areas of each role's workspace. The top bar shows them as tabs and the URL
 // hash (#people, #handbook, …) holds the open one, so Back and refresh work.
 export const SECTIONS = {
+  mentee: [
+    { key: 'ask', label: 'Ask the handbook' },
+    { key: 'tasks', label: 'My tasks' },
+    { key: 'mentor', label: 'My mentor' },
+  ],
+  mentor: [
+    { key: 'questions', label: 'Questions' },
+    { key: 'mentees', label: 'Mentees' },
+  ],
   admin: [
     { key: 'people', label: 'New hires' },
     { key: 'handbook', label: 'Handbook' },

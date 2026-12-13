@@ -35,7 +35,9 @@ body {
   background: #F5F3F9;
   color: #1A1430;
 }
-.landing :focus-visible { outline: 2px solid #E20074; outline-offset: 3px; border-radius: 6px; }
+/* Text fields draw their own focus ring (border + ring), so skip the outline there. */
+.landing :focus-visible:not(input):not(textarea):not(select) { outline: 2px solid #E20074; outline-offset: 3px; border-radius: 6px; }
+.landing input:focus-visible, .landing textarea:focus-visible, .landing select:focus-visible { outline: none; }
 .landing .below-fold { content-visibility: auto; contain-intrinsic-size: auto 900px; }
 
 /* Citation chip: the same shape the product puts after every answer. */

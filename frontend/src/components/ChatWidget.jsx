@@ -45,7 +45,7 @@ function numberSources(text, citations = []) {
       const i = order.indexOf(id)
       return i === -1 ? '' : sup(i + 1)
     })
-    .replace(/ +([⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g, '$1')
+    .replace(/[^\S\n]+([⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g, '$1')
     // A line holding only source markers adds nothing the chips below don't show.
     .replace(/^[\s⁰¹²³⁴⁵⁶⁷⁸⁹,.;]+$/gm, '')
     .trim()
@@ -78,7 +78,7 @@ function BotMessage({ m, mentorName }) {
   )
 }
 
-export default function ChatWidget({ onEscalate, mentorName }) {
+export default function ChatWidget({ onEscalate, mentorName, heading = true, className = 'h-[640px]' }) {
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
@@ -107,15 +107,17 @@ export default function ChatWidget({ onEscalate, mentorName }) {
   }
 
   return (
-    <section className="flex h-[640px] flex-col overflow-hidden rounded-3xl bg-white ring-1 ring-ink/[.07] shadow-[0_30px_60px_-40px_rgba(26,20,48,.35)]">
-      <div className="px-6 pb-4 pt-5">
-        <h2 className="text-[19px] font-bold tracking-[-0.02em]">Ask the handbook</h2>
-        <p className="mt-0.5 text-[14.5px] text-ink-soft">
-          Answers link to the section they came from. If the handbook doesn’t cover it, the question goes to {mentorName || 'your mentor'}.
-        </p>
-      </div>
+    <section className={`flex ${className} flex-col overflow-hidden rounded-3xl bg-white ring-1 ring-ink/[.07] shadow-[0_30px_60px_-40px_rgba(26,20,48,.35)]`}>
+      {heading && (
+        <div className="border-b border-doc px-6 pb-4 pt-5">
+          <h2 className="text-[19px] font-bold tracking-[-0.02em]">Ask the handbook</h2>
+          <p className="mt-0.5 text-[14.5px] text-ink-soft">
+            Answers link to the section they came from. If the handbook doesn’t cover it, the question goes to {mentorName || 'your mentor'}.
+          </p>
+        </div>
+      )}
 
-      <div ref={scrollRef} className="flex-1 space-y-6 overflow-y-auto border-t border-doc px-6 py-6" aria-live="polite">
+      <div ref={scrollRef} className="flex-1 space-y-6 overflow-y-auto px-6 py-6" aria-live="polite">
         {messages.length === 0 && (
           <div>
             <p className="text-[14px] font-semibold text-ink-soft">Try one of these</p>
