@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Loader2, Sparkles } from 'lucide-react'
 import { api } from '../api'
 import { useSection } from '../sections'
-import TaskList from '../components/TaskList'
+import TaskBoard from '../components/TaskBoard'
 import { field, primaryBtn, quietBtn, panel, PageHead, Empty, TaskSegments } from '../components/ui'
 
 // Mentor workspace: Questions (the inbox of questions the handbook couldn't
@@ -139,12 +139,12 @@ function MenteePlan({ m, reload }) {
   }
 
   return (
-    <div>
+    <div className="min-w-0">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h2 className="text-[24px] font-bold leading-tight tracking-[-0.025em]">{m.name}</h2>
           <p className="mt-1 text-[15.5px] text-ink-soft">
-            {[m.role, m.team].filter(Boolean).join(', ')}. {m.tasks_done} of {m.tasks_total} tasks done
+            {[m.role, m.team].filter(Boolean).join(', ')}. {m.tasks_done} of {m.tasks_total} tasks completed
             {m.open_questions > 0 && <span className="font-semibold text-handoff-ink">, {m.open_questions} {m.open_questions === 1 ? 'question' : 'questions'} waiting for you</span>}.
           </p>
         </div>
@@ -176,11 +176,16 @@ function MenteePlan({ m, reload }) {
         </form>
       )}
 
-      <div className={`${panel} mt-6`}>
-        <TaskList
+      <div className="mt-6">
+        <TaskBoard
           tasks={tasks}
           onStatusChange={async (id, status) => { await api.mentorSetTaskStatus(id, status); reload() }}
-          onDelete={async (id) => { await api.mentorDeleteTask(id); reload() }}
+          onDelete={async (id) => {
+            const t = tasks.find((x) => x.id === id)
+            if (!confirm(`Remove “${t?.title}” from ${first}’s plan?`)) return
+            await api.mentorDeleteTask(id)
+            reload()
+          }}
         />
       </div>
     </div>
@@ -196,8 +201,8 @@ function MenteesPage({ mentees, reload }) {
   return (
     <>
       <PageHead title="Mentees" lede={`${mentees.length} ${mentees.length === 1 ? 'new hire is' : 'new hires are'} paired with you. Pick one to see and change their first-week plan.`} />
-      <div className="grid gap-8 lg:grid-cols-[280px_1fr]">
-        <ul className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0" aria-label="Your mentees">
+      <div className="min-w-0 space-y-8">
+        <ul className="-mx-5 flex gap-2 overflow-x-auto px-5 py-1 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0" aria-label="Your mentees">
           {mentees.map((m) => {
             const on = m.id === current?.id
             return (
@@ -205,7 +210,7 @@ function MenteesPage({ mentees, reload }) {
                 <button
                   onClick={() => setSelected(m.id)}
                   aria-current={on ? 'true' : undefined}
-                  className={`flex w-full min-w-[220px] items-center gap-3 rounded-2xl px-4 py-3 text-left transition ${on ? 'bg-white ring-2 ring-indigo-600' : 'hover:bg-white/70'}`}
+                  className={`flex w-full min-w-[220px] items-center gap-3 rounded-2xl px-4 py-3 text-left ring-1 transition ${on ? 'bg-white ring-2 ring-indigo-600' : 'bg-white/50 ring-ink/[.07] hover:bg-white'}`}
                 >
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[11px] bg-indigo-50 text-[13px] font-bold text-indigo-700">{m.initials}</span>
                   <span className="min-w-0 flex-1 leading-tight">
