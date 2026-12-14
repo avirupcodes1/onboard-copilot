@@ -32,9 +32,9 @@ export function titleProblem(title, existing = []) {
 }
 
 // ─── Mentor answers ───────────────────────────────────────────────────────────
-const ANSWER_MIN = 20
+const ANSWER_MIN = 6
 const ANSWER_MAX = 2000
-const NON_ANSWERS = /^(idk|i\s*don'?t\s*know|no\s*idea|not\s*sure|dunno|ask\s*hr|google\s*it|n\/?a|ok(ay)?|yes|no|yep|nope|later|tbd|will\s*check|check\s*later)[.!\s]*$/i
+const NON_ANSWERS = /^(idk|i\s*don'?t\s*know|no\s*idea|not\s*sure|dunno|ask\s*hr|google\s*it|n\/?a|ok(ay)?|later|tbd|will\s*check|check\s*later)[.!\s]*$/i
 
 export function answerProblem(answer, question = '') {
   const a = (answer || '').trim()
@@ -42,7 +42,7 @@ export function answerProblem(answer, question = '') {
   if (!flat) return 'Write an answer before sending.'
   if (NON_ANSWERS.test(flat)) return 'Give the new hire a real answer, or tell them who can help and how to reach them.'
   const words = flat.match(/[A-Za-z]{2,}/g) || []
-  if (flat.length < ANSWER_MIN || words.length < 5) return 'Answer in at least one full sentence so the new hire has something to act on.'
+  if (flat.length < ANSWER_MIN || words.length < 2) return 'Write a little more so the new hire knows the answer.'
   if (a.length > ANSWER_MAX) return `Keep the answer under ${ANSWER_MAX.toLocaleString()} characters. Link to a document for the details.`
   const letters = flat.replace(/[^A-Za-z]/g, '')
   if (letters.length > 12 && letters === letters.toUpperCase()) return 'Avoid writing the answer in capital letters.'

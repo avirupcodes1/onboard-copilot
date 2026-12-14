@@ -49,9 +49,9 @@ def title_problem(title: str, existing: Iterable[str] = ()) -> Optional[str]:
     return None
 
 
-ANSWER_MIN, ANSWER_MAX = 20, 2000
+ANSWER_MIN, ANSWER_MAX = 6, 2000
 _NON_ANSWERS = re.compile(
-    r"^(idk|i\s*don'?t\s*know|no\s*idea|not\s*sure|dunno|ask\s*hr|google\s*it|n/?a|ok(ay)?|yes|no|yep|nope|later|tbd|will\s*check|check\s*later)[.!\s]*$",
+    r"^(idk|i\s*don'?t\s*know|no\s*idea|not\s*sure|dunno|ask\s*hr|google\s*it|n/?a|ok(ay)?|later|tbd|will\s*check|check\s*later)[.!\s]*$",
     re.I,
 )
 
@@ -64,8 +64,8 @@ def answer_problem(answer: str, question: str = "") -> Optional[str]:
         return "Write an answer before sending."
     if _NON_ANSWERS.match(flat):
         return "Give the new hire a real answer, or tell them who can help and how to reach them."
-    if len(flat) < ANSWER_MIN or len(re.findall(r"[A-Za-z]{2,}", flat)) < 5:
-        return "Answer in at least one full sentence so the new hire has something to act on."
+    if len(flat) < ANSWER_MIN or len(re.findall(r"[A-Za-z]{2,}", flat)) < 2:
+        return "Write a little more so the new hire knows the answer."
     if len(a) > ANSWER_MAX:
         return f"Keep the answer under {ANSWER_MAX:,} characters. Link to a document for the details."
     letters = re.sub(r"[^A-Za-z]", "", flat)
